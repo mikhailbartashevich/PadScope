@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Decorative cover art only. Never use it to identify a controller or render live input.
 struct OfflineControllerArt: View {
+    var finish: Finish? = nil
     static let image: NSImage? = {
         guard let url = Bundle.main.url(forResource: "SpaceMarine", withExtension: "png") else {
             return nil
@@ -20,11 +21,10 @@ struct OfflineControllerArt: View {
         }
         .shadow(color: .black.opacity(0.52), radius: 16, y: 12)
         .background {
+            let glow = ShellLight(rgb: finish?.shellRGB)
             EllipticalGradient(
-                colors: [
-                    Color(red: 0.84, green: 0.70, blue: 0.72).opacity(0.19),
-                    Color(red: 0.59, green: 0.51, blue: 0.68).opacity(0.11), .clear,
-                ], center: UnitPoint(x: 0.5, y: 0.43), startRadiusFraction: 0.12, endRadiusFraction: 0.56
+                colors: [glow.color.opacity(glow.strength * 0.75), .clear],
+                center: UnitPoint(x: 0.5, y: 0.43), startRadiusFraction: 0.12, endRadiusFraction: 0.56
             ).scaleEffect(x: 1.65, y: 1.30).allowsHitTesting(false)
         }
         .accessibilityHidden(true)
@@ -119,6 +119,11 @@ private struct Material {
         case .wolverineYellow: Material(0xf3b823)
         }
     }
+}
+
+extension Finish {
+    /// Share the actual shell palette with window lighting and the running Dock icon.
+    var shellRGB: Int { Material.forFinish(self).base }
 }
 
 /// Render once per finish. Input updates draw the cached texture with live controls on top.

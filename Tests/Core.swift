@@ -145,6 +145,16 @@ private final class Fake: Transport {
         let loaded = try db.read()
         try test("four profiles round trip", loaded == profiles)
         try test("legacy profiles without shell fields", loaded[0].finish == nil)
+        let connected = Set(loaded.dropFirst().map(\.id))
+        func icon(_ index: Int) -> Finish? {
+            loaded.dockFinish(selected: loaded[index].id, isConnected: connected.contains)
+        }
+        try test("Dock follows connected controller", icon(3) == .nova)
+        try test("Dock respects a replacement shell", icon(2) == .teal)
+        try test("offline selection uses first connected controller", icon(0) == .midnight)
+        try test(
+            "last disconnect restores steel", loaded.dockFinish(selected: loaded[2].id) { _ in false } == nil)
+        try test("unknown finish keeps steel", loaded.dockFinish(selected: loaded[0].id) { _ in true } == nil)
         try test(
             "independent finishes and accents",
             loaded[1].finish == .midnight && loaded[2].finish == .teal && loaded[2].color == 2)

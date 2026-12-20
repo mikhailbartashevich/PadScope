@@ -120,6 +120,9 @@ enum SectionID: String, CaseIterable {
     var reading: Live? { session.flatMap { $0.active ? $0.live : nil } }
     var canEdit: Bool { session?.calibration != nil && reading != nil && !frozen && writable }
     var online: Int { sessions.values.filter { $0.identity != nil }.count }
+    var dockFinish: Finish? {
+        profiles.dockFinish(selected: selected) { find($0) != nil }
+    }
     func find(_ key: String) -> Session? {
         let matches = sessions.values.filter { $0.identity?.key == key }
         return matches.count == 1 ? matches.first : nil

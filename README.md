@@ -40,6 +40,8 @@ PadScope keeps one automatic snapshot per controller in `~/Library/Application S
 
 PadScope reads the factory finish code once per connection and remembers it for offline use. The artwork and sidebar thumbnail follow the selected controller. For a replacement shell, click the pencil and change **Shell color**. Select **Automatic** to follow the factory code again. The interface accent is independent of the shell.
 
+The window background follows the selected profile's shell color. The [Dock icon](Docs/Artwork.md#application-icon) shows the whole Iron Warriors controller. Its armour and background follow the selected connected controller. If you browse an offline profile, the Dock uses the first connected controller in the sidebar. With no controller connected, it returns to the steel finish used in Finder.
+
 If a finish is unavailable, the app keeps the previous reading or shows a neutral white illustration marked as unknown. Colors and textures are approximate. Special editions use a palette without their original graphics. [Preview 18 finishes](Docs/Finishes.png). The [artwork notes](Docs/Artwork.md) describe the source image.
 
 ### Understanding the readings

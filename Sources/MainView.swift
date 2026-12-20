@@ -58,15 +58,16 @@ struct MainView: View {
     @ViewState var saveCalibration: Calibration?
     var tint: Color { palette[store.profile?.color ?? 0] }
     var body: some View {
+        let light = ShellLight(rgb: store.profile?.finish?.shellRGB)
         ZStack {
-            ink.ignoresSafeArea()
+            Color(red: 0.045, green: 0.050, blue: 0.065).ignoresSafeArea()
             RadialGradient(
-                colors: [tint.opacity(0.17), .clear], center: .init(x: 0.68, y: 0.20), startRadius: 0,
-                endRadius: 510
+                colors: [light.color.opacity(light.strength), .clear], center: .init(x: 0.68, y: 0.20),
+                startRadius: 0, endRadius: 600
             ).ignoresSafeArea()
             RadialGradient(
-                colors: [palette[1].opacity(0.12), .clear], center: .bottomLeading, startRadius: 0,
-                endRadius: 560
+                colors: [light.color.opacity(light.strength * 0.55), .clear], center: .bottomLeading,
+                startRadius: 0, endRadius: 560
             ).ignoresSafeArea()
             HStack(spacing: 24) {
                 sidebar
@@ -132,6 +133,7 @@ struct MainView: View {
         }
         .foregroundStyle(Color.white).tint(tint).environment(\.locale, store.language.locale)
         .preferredColorScheme(.dark)
+        .controllerDockIcon(rgb: store.dockFinish?.shellRGB)
         .frame(minWidth: 1000, minHeight: 705)
         .sheet(isPresented: Binding(get: { store.write != nil }, set: { if !$0 { store.closeWrite() } })) {
             WriteSheet(store: store, tint: tint)
@@ -237,6 +239,7 @@ struct MainView: View {
                         let online = connected != nil
                         let current = p.id == store.selected
                         let color = palette[p.color]
+                        let shell = ShellLight(rgb: p.finish?.shellRGB)
                         Button {
                             store.select(p.id)
                         } label: {
@@ -266,10 +269,13 @@ struct MainView: View {
                             }.padding(.horizontal, 12).frame(
                                 height: online || store.lastSeen(p.id) == nil ? 62 : 75
                             ).contentShape(Rectangle())
-                                .background(color.opacity(current ? 0.15 : 0), in: .rect(cornerRadius: 16))
+                                .background(
+                                    shell.color.opacity(current ? shell.strength * 0.75 : 0),
+                                    in: .rect(cornerRadius: 16)
+                                )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 16).stroke(
-                                        color.opacity(current ? 0.34 : 0)))
+                                        Color.white.opacity(current ? 0.24 : 0)))
                         }.buttonStyle(.plain).disabled(store.frozen && !current)
                     }
                     ForEach(store.profiles.count..<max(4, store.profiles.count), id: \.self) { i in
@@ -376,7 +382,8 @@ struct MainView: View {
     var empty: some View {
         VStack(spacing: 18) {
             if store.session == nil {
-                OfflineControllerArt().frame(height: store.profile == nil ? 330 : 300)
+                OfflineControllerArt(finish: store.profile?.finish).frame(
+                    height: store.profile == nil ? 330 : 300)
             } else {
                 ControllerArt(f: Live(), tint: tint, finish: store.profile?.finish ?? .white)
                     .frame(height: 238)

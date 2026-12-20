@@ -40,6 +40,14 @@ struct Profile: Identifiable, Codable, Equatable {
     }
 }
 
+extension Array where Element == Profile {
+    /// Browsing a disconnected controller keeps the Dock tied to a real connection.
+    func dockFinish(selected: String, isConnected: (String) -> Bool) -> Finish? {
+        if isConnected(selected) { return first { $0.id == selected }?.finish }
+        return first { isConnected($0.id) }?.finish
+    }
+}
+
 struct Library {
     let file: URL
     init(

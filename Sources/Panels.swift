@@ -52,7 +52,7 @@ extension MainView {
                 trigger("L2", f.l, s.left)
                 Group {
                     if store.offline {
-                        OfflineControllerArt()
+                        OfflineControllerArt(finish: store.profile?.finish)
                     } else {
                         ControllerArt(f: f, tint: tint, finish: store.profile?.finish ?? .white)
                             .shadow(color: .black.opacity(0.35), radius: 12, y: 9)

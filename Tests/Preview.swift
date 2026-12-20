@@ -1,6 +1,21 @@
 import SwiftUI
 
 @main struct Preview {
+    // AppKit can re-encode or change the color space of a supplied icon. Compare what it draws.
+    @MainActor static func iconPixels(_ image: NSImage?) throws -> Data {
+        let size = 128
+        let count = size * size * 4
+        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+            let ctx = CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8,
+                bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let pixels = ctx.data
+        else { throw Failure("Could not read the app icon") }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
+        return Data(bytes: pixels, count: count)
+    }
+
     // A standalone library lets us exercise selection and the cold-start path without USB.
     static func seedHistory(_ db: Library) throws {
         let finishes: [Finish] = [.white, .midnight, .cobalt, .cosmic]
@@ -76,6 +91,11 @@ import SwiftUI
                     for (i, p) in store.profiles.enumerated().reversed() {
                         store.select(p.id)
                         precondition(store.offline && !store.canEdit && store.reading == nil)
+                        precondition(store.dockFinish == nil)
+                        if section == .check && language == .english {
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+                            try capture("background-\(i)")
+                        }
                         precondition(
                             store.displayed?.owner == p.id && store.displayed?.buttonTest.total == 10 + i)
                         precondition(store.displayed?.date == store.lastSeen(p.id))
@@ -103,6 +123,20 @@ import SwiftUI
             try panel("verifying")
             request.verify(key: "demo", portID: 2, values: c)
             try panel("saved")
+            for profile in store.profiles {
+                let finish = store.profiles.dockFinish(selected: profile.id) { _ in true }
+                guard let rgb = finish?.shellRGB, let expected = ControllerIcon.dockImage(rgb: rgb)
+                else { throw Failure("No controller icon") }
+                host.rootView = AnyView(Color.clear.controllerDockIcon(rgb: rgb))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+                let actual = try iconPixels(app.applicationIconImage)
+                let target = try iconPixels(expected)
+                let difference = zip(actual, target).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                guard difference < target.count * 2 else { throw Failure("Incorrect Dock icon color") }
+            }
+            host.rootView = AnyView(Color.clear.controllerDockIcon(rgb: nil))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            print("Dock icon followed all four preview finishes")
             win.orderOut(nil)
             return
         }
@@ -132,6 +166,7 @@ import SwiftUI
         }
         RunLoop.main.run(until: Date().addingTimeInterval(2))
         precondition(store.error == nil)
+        if store.session != nil { precondition(store.dockFinish == store.profile?.finish) }
         print(
             "active", store.reading != nil, "Hz", store.session?.rate ?? -1, "profiles", store.profiles.count,
             "time", ProcessInfo.processInfo.systemUptime, store.session?.live.time ?? -1, store.usbIssue ?? ""
