@@ -1,0 +1,189 @@
+import Foundation
+
+private let baseline = Calibration(values: [
+    500, 500, 500, 500, 3500, 3500, 3500, 3500, 2048, 2048, 2048, 2048,
+])
+private let tuned = Calibration(values: [500, 500, 500, 500, 3500, 3500, 3500, 3500, 2050, 2040, 2060, 2055])
+
+// Deterministic fake. The test binary never opens an HID device.
+private final class Fake: Transport {
+    var current = baseline
+    var saved = baseline
+    var protected = true
+    var dropUnlockReply = false
+    var last: [UInt8] = []
+    var sent: [[UInt8]] = []
+    var rejectSample = false
+    var identity: UInt8 = 10
+    func send(_ bytes: [UInt8]) throws {
+        last = bytes
+        sent.append(bytes)
+        switch Array(bytes.prefix(3)) {
+        case [128, 3, 2]: protected = false
+        case [128, 3, 1]:
+            saved = current
+            protected = true
+        case [128, 12, 1]:
+            current = Calibration(
+                values: stride(from: 3, to: 27, by: 2).map { Int(bytes[$0]) + 256 * Int(bytes[$0 + 1]) })
+        case [128, 1, 1]: current = saved
+        case [130, 2, 1]: current = tuned
+        default: break
+        }
+    }
+    func get(_ report: UInt8) throws -> [UInt8] {
+        var b = [UInt8](repeating: 0, count: 64)
+        b[0] = report
+        switch report {
+        case 0x20: b.replaceSubrange(1...11, with: "Jan 01 2025".utf8)
+        case 0x09: b[1] = identity
+        case 0x83:
+            if last.first == 130 && !rejectSample {
+                b[1] = 1
+                b[2] = 1
+                b[3] = last[1] == 2 ? 2 : 1
+            }
+        case 0x81:
+            if last == [128, 3, 3] {
+                b[1] = 3
+                b[2] = 3
+                b[3] = 2
+                b[4] = protected ? 1 : 0
+            } else if last == [128, 12, 2] {
+                b[1] = 12
+                b[2] = 2
+                b[3] = 2
+                for (i, x) in current.values.enumerated() {
+                    b[4 + i * 2] = UInt8(x & 255)
+                    b[5 + i * 2] = UInt8(x >> 8)
+                }
+            } else if !protected && dropUnlockReply {
+                throw Failure("USB failure")
+            }
+        default: break
+        }
+        return b
+    }
+}
+
+@main struct Tests {
+    static func rejects(_ work: () throws -> Void) -> Bool {
+        do {
+            try work()
+            return false
+        } catch { return true }
+    }
+    static func main() throws {
+        var passed = 0
+        func test(_ title: String, _ result: @autoclosure () throws -> Bool) throws {
+            guard try result() else { throw Failure(title) }
+            print("PASS", title)
+            passed += 1
+        }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let db = Library(folder: temp)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fake = Fake()
+        let device = Device(io: fake, pause: { _ in })
+        let info = try device.identity()
+        try test("read parameters", try device.inspect(info) == baseline)
+        try test("reject malformed payload", !Calibration(values: [1, 2]).valid)
+        try test("check identity", rejects { try device.preflight("unknown", baseline) })
+        try test("reject stale data", rejects { try device.persist(key: info.key, expected: tuned) })
+        try test("no unlock on mismatch", !fake.sent.contains { $0.starts(with: [128, 3, 2]) })
+        fake.protected = false
+        try test("reject unprotected memory", rejects { try device.preflight(info.key, baseline) })
+        fake.protected = true
+        fake.rejectSample = true
+        try test("invalid sample acknowledgement", rejects { try device.center(.sample) })
+        fake.rejectSample = false
+        try device.center(.begin)
+        for _ in 0..<4 { try device.center(.sample) }
+        try device.center(.finish)
+        try test("temporary center only", fake.current == tuned && fake.saved == baseline)
+        try device.apply(baseline, key: info.key, expected: tuned)
+        try test("temporary restore", fake.current == baseline && fake.protected)
+        try device.apply(tuned, key: info.key, expected: baseline)
+        try device.persist(key: info.key, expected: tuned)
+        device.reboot()
+        try test("save and reboot", fake.protected && fake.current == tuned && fake.saved == tuned)
+        fake.dropUnlockReply = true
+        try test(
+            "failed acknowledgement does not report success",
+            rejects { try device.persist(key: info.key, expected: tuned) })
+        try test("always relock", fake.protected)
+        var profiles = [Profile]()
+        for i in 0..<4 {
+            fake.identity = UInt8(i + 1)
+            let id = try device.identity()
+            var p = Profile(id: id.key, suffix: id.suffix, name: "Controller \(i)", color: i)
+            p.save("My setup", i % 2 == 0 ? tuned : baseline)
+            profiles.append(p)
+        }
+        try db.write(profiles)
+        let loaded = try db.read()
+        try test("four profiles round trip", loaded == profiles)
+        try test("matching snapshot", loaded[0].permits(loaded[0].snapshots[0]))
+        try test("cross-controller restore blocked", !loaded[1].permits(loaded[0].snapshots[0]))
+        try db.write(profiles + [profiles[0]])
+        try test("duplicate profile blocked", rejects { _ = try db.read() })
+        try db.write([Profile(id: "bad", suffix: "", name: "bad", color: 100)])
+        try test("bad palette index blocked", rejects { _ = try db.read() })
+        var sweep = Sweep()
+        for i in 0..<72 {
+            let angle = Double(i) * Double.pi / 36
+            var s = Stick()
+            s.x = sin(angle)
+            s.y = cos(angle)
+            sweep.add(s, 1)
+        }
+        try test("full sweep", sweep.coverage == 100 && sweep.trigger == 1)
+        var drift = DriftTest()
+        var live = Live()
+        live.a = Stick(132, 125)
+        for i in 0...1250 {
+            live.time = Double(i) / 250
+            drift.add(live)
+        }
+        try test("drift test", drift.complete && drift.count == 1251 && drift.peakA == live.a.radius)
+        for step in 0...3 {
+            var g = Guide(step: step)
+            var f = Live()
+            let corner = Stick(step % 2 == 0 ? 20 : 235, step < 2 ? 20 : 235)
+            f.a = corner
+            for i in 0...15 {
+                f.time = Double(i) / 50
+                _ = g.add(f)
+            }
+            try test("one stick cannot arm step \(step)", !g.armed)
+            f.b = corner
+            for i in 16...30 {
+                f.time = Double(i) / 50
+                _ = g.add(f)
+            }
+            try test("step \(step) armed", g.armed)
+            f.a = Stick(127, 128)
+            f.b = f.a
+            f.l = 1
+            var sampled = false
+            for i in 31...65 {
+                f.time = Double(i) / 50
+                sampled = g.add(f)
+            }
+            try test("trigger blocks step \(step)", !sampled)
+            f.l = 0
+            for i in 66...98 {
+                f.time = Double(i) / 50
+                sampled = g.add(f)
+            }
+            try test("stable release \(step)", sampled)
+        }
+        let previous = Language.current
+        defer { Language.current = previous }
+        Language.current = .english
+        try test("English labels", L.check == "Diagnostics" && L.start == "Start")
+        Language.current = .russian
+        try test("Russian labels", L.check == "Проверка" && L.start == "Начать")
+        print("\(passed) checks passed")
+    }
+}

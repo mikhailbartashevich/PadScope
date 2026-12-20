@@ -1,0 +1,319 @@
+import SwiftUI
+
+extension View {
+    func panel(_ padding: CGFloat = 18) -> some View {
+        self.padding(padding).frame(maxWidth: .infinity)
+            .background(
+                LinearGradient(
+                    colors: [.white.opacity(0.078), .white.opacity(0.027)], startPoint: .topLeading,
+                    endPoint: .bottomTrailing), in: .rect(cornerRadius: 23)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 23).stroke(.white.opacity(0.105), lineWidth: 1))
+    }
+    func smallTitle() -> some View {
+        self.font(.system(size: 11, weight: .semibold)).tracking(1.05).foregroundStyle(
+            Color.white.opacity(0.76))
+    }
+}
+enum Prompt: String, Identifiable {
+    case start, flash, cancel, discard, restore, remove
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .start: L.startTitle
+        case .flash: L.writeTitle
+        case .cancel: L.stopTitle
+        case .discard: L.restartTitle
+        case .restore: L.applyTitle
+        case .remove: L.deleteTitle
+        }
+    }
+    var action: String {
+        switch self {
+        case .start: L.start
+        case .flash: L.write
+        case .cancel, .discard: L.restart
+        case .restore: L.apply
+        case .remove: L.delete
+        }
+    }
+    var detail: String {
+        switch self {
+        case .start: L.startExplanation
+        case .flash: L.writeExplanation
+        case .cancel, .discard: L.restartExplanation
+        case .restore: L.applyExplanation
+        case .remove: L.deleteExplanation
+        }
+    }
+}
+struct MainView: View {
+    @ObservedObject var store: Store
+    @ViewState var edit = false
+    @ViewState var saving = false
+    @ViewState var title = ""
+    @ViewState var prompt: Prompt?
+    @ViewState var target: Snapshot?
+    @ViewState var promptKey = ""
+    @ViewState var promptPort: UInt64?
+    @ViewState var help = false
+    @ViewState var saveKey = ""
+    @ViewState var saveCalibration: Calibration?
+    var tint: Color { palette[store.profile?.color ?? 0] }
+    var body: some View {
+        ZStack {
+            ink.ignoresSafeArea()
+            RadialGradient(
+                colors: [tint.opacity(0.17), .clear], center: .init(x: 0.68, y: 0.20), startRadius: 0,
+                endRadius: 510
+            ).ignoresSafeArea()
+            RadialGradient(
+                colors: [palette[1].opacity(0.12), .clear], center: .bottomLeading, startRadius: 0,
+                endRadius: 560
+            ).ignoresSafeArea()
+            HStack(spacing: 24) {
+                sidebar
+                VStack(spacing: 17) {
+                    tabs
+                    if let issue = store.usbIssue { notice(issue, .orange) }
+                    if let w = store.waiting {
+                        notice(L.rebooting + (store.profiles.first { $0.id == w.key }?.name ?? ""), tint)
+                    }
+                    if let busy = store.busy { notice(busy, tint) }
+                    if let message = store.message {
+                        HStack {
+                            Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(mint)
+                            Spacer()
+                            Button {
+                                store.message = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    if let warning = store.session?.warning {
+                        HStack {
+                            Text(warning).foregroundStyle(.orange)
+                            Spacer()
+                            Button(L.restart) { ask(.discard) }.buttonStyle(PillButtonStyle(color: nil))
+                        }
+                    }
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            header
+                            if store.section == .profiles, let p = store.profile {
+                                profiles(p)
+                            } else if let s = store.session, let f = store.reading {
+                                if store.section == .check { diagnostics(s, f) } else { calibration(s, f) }
+                            } else {
+                                empty
+                            }
+                        }.padding(.horizontal, 2).padding(.bottom, 12)
+                    }.scrollIndicators(.hidden)
+                }.padding(.trailing, 10).padding(.top, 6)
+            }.padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 15)
+        }
+        .foregroundStyle(Color.white).tint(tint).environment(\.locale, store.language.locale)
+        .preferredColorScheme(.dark)
+        .frame(minWidth: 1000, minHeight: 705)
+        .sheet(isPresented: $edit) { if let p = store.profile { Editor(store: store, p: p) } }
+        .sheet(isPresented: $help) { HelpView() }
+        .sheet(isPresented: $saving) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(L.saveTitle).font(.title2.bold())
+                TextField(L.profileName, text: $title).textFieldStyle(.roundedBorder)
+                Text(L.snapshotDescription(store.profile?.name ?? "")).foregroundStyle(
+                    Color.white.opacity(0.76))
+                HStack {
+                    Spacer()
+                    Button(L.cancel) { saving = false }.keyboardShortcut(.cancelAction)
+                    Button(L.save) {
+                        let label = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                        if store.selected == saveKey, let c = saveCalibration,
+                            store.update({ $0.save(label, c) })
+                        {
+                            saving = false
+                        }
+                    }.prominentGlass(tint).keyboardShortcut(.defaultAction).disabled(
+                        store.selected != saveKey || saveCalibration == nil
+                            || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.padding(26).frame(width: 410)
+        }
+        .alert(item: $prompt) { item in
+            let name = store.profile?.name ?? ""
+            let label = name + "  ·  " + (store.profile?.suffix ?? "")
+            let action = { perform(item) }
+            let primary: Alert.Button =
+                [.remove, .flash, .cancel, .discard].contains(item)
+                ? .destructive(Text(item.action), action: action)
+                : .default(Text(item.action), action: action)
+            return Alert(
+                title: Text(item.title), message: Text(label + "\n\n" + item.detail), primaryButton: primary,
+                secondaryButton: .cancel(Text(L.cancel)))
+        }
+        .alert(
+            "PadScope",
+            isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
+        ) {
+            Button(L.close) { store.error = nil }
+        } message: {
+            Text(store.error ?? "")
+        }
+    }
+    func ask(_ item: Prompt, _ value: Snapshot? = nil) {
+        promptKey = store.selected
+        promptPort = store.session?.port.id
+        target = value
+        prompt = item
+    }
+    func perform(_ item: Prompt) {
+        guard promptKey == store.selected, promptPort == store.session?.port.id else {
+            store.error = L.connectionChanged
+            return
+        }
+        switch item {
+        case .start: store.startGuide()
+        case .flash: store.saveToPad()
+        case .cancel, .discard: store.restart()
+        case .restore: if let target { store.restore(target) }
+        case .remove: if let target { store.update { $0.snapshots.removeAll { $0.id == target.id } } }
+        }
+    }
+    func notice(_ text: String, _ color: Color) -> some View {
+        Label(text, systemImage: color == .orange ? "exclamationmark.triangle" : "hourglass").foregroundStyle(
+            color
+        ).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 10) {
+                Image(systemName: "scope").font(.system(size: 25, weight: .semibold)).foregroundStyle(tint)
+                Text("PadScope").font(.system(size: 22, weight: .bold, design: .rounded))
+            }.padding(.leading, 9).padding(.top, 10)
+            Text(L.controllers).smallTitle().padding(.leading, 10).padding(.top, 13)
+            ScrollView {
+                VStack(spacing: 7) {
+                    ForEach(store.profiles) { p in
+                        let online = store.find(p.id) != nil
+                        let current = p.id == store.selected
+                        let color = palette[p.color]
+                        Button {
+                            store.select(p.id)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "gamecontroller.fill").font(.system(size: 22))
+                                    .foregroundStyle(color).frame(width: 30)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                    Text((online ? "USB" : L.offline) + "  ·  " + p.suffix).font(
+                                        .caption.monospacedDigit()
+                                    ).foregroundStyle(Color.white.opacity(0.76))
+                                }
+                                Spacer(minLength: 0)
+                                Circle().fill(online ? mint : .secondary.opacity(0.35)).frame(
+                                    width: 7, height: 7)
+                            }.padding(.horizontal, 12).frame(height: 62).contentShape(Rectangle())
+                                .background(color.opacity(current ? 0.15 : 0), in: .rect(cornerRadius: 16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16).stroke(
+                                        color.opacity(current ? 0.34 : 0)))
+                        }.buttonStyle(.plain).disabled(store.frozen && !current)
+                    }
+                    ForEach(store.profiles.count..<max(4, store.profiles.count), id: \.self) { i in
+                        HStack(spacing: 10) {
+                            Image(systemName: "gamecontroller").font(.system(size: 20)).frame(width: 30)
+                            Text("DualSense \(i+1)").font(.system(size: 14, weight: .medium))
+                            Spacer()
+                        }.foregroundStyle(Color.white.opacity(0.61)).padding(.horizontal, 12).frame(
+                            height: 56
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16).stroke(
+                                .white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        )
+                        .help(L.another)
+                    }
+                }
+            }.scrollIndicators(.hidden)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(L.connected(store.online), systemImage: "cable.connector").font(
+                    .callout.weight(.medium))
+                Text(L.autoDetect).font(.callout).foregroundStyle(Color.white.opacity(0.76)).fixedSize(
+                    horizontal: false, vertical: true)
+            }.padding(.horizontal, 9)
+            Divider()
+            Picker(selection: $store.language) {
+                ForEach(Language.allCases, id: \.self) { lang in Text(lang.title).tag(lang) }
+            } label: {
+                Image(systemName: "globe")
+            }.pickerStyle(.segmented).labelsHidden().disabled(store.frozen)
+            Button {
+                help = true
+            } label: {
+                Label(L.help, systemImage: "questionmark.circle").padding(.horizontal, 8)
+            }.buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.76))
+        }.padding(14).frame(width: 221).frame(maxHeight: .infinity)
+            .foregroundStyle(Color.white)
+            .glassEffect(.regular, in: .rect(cornerRadius: 26))
+            .background(.white.opacity(0.065), in: .rect(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.10)).allowsHitTesting(false))
+    }
+    var tabs: some View {
+        HStack(spacing: 1) {
+            ForEach(SectionID.allCases, id: \.self) { section in
+                let current = section == store.section
+                Button {
+                    store.section = section
+                } label: {
+                    Label(section.title, systemImage: section.symbol).font(
+                        .system(size: 13, weight: .semibold)
+                    )
+                    .padding(.horizontal, 19).frame(height: 35)
+                    .background(current ? .white.opacity(0.17) : .clear, in: Capsule()).contentShape(
+                        Capsule())
+                }.buttonStyle(.plain).foregroundStyle(current ? Color.white : .white.opacity(0.65)).disabled(
+                    store.frozen && !current)
+            }
+        }.padding(4).glassEffect(.regular, in: .capsule).background(.white.opacity(0.06), in: Capsule())
+    }
+    var header: some View {
+        HStack(spacing: 12) {
+            Text(store.profile?.name ?? L.connect).font(.system(size: 27, weight: .bold, design: .rounded))
+                .lineLimit(1)
+            if store.profile != nil {
+                Button {
+                    edit = true
+                } label: {
+                    Image(systemName: "pencil").frame(width: 23, height: 23)
+                }.buttonStyle(PillButtonStyle(color: nil)).disabled(store.frozen).help(L.editController)
+            }
+            Spacer()
+            if let s = store.session {
+                if s.temporary { Text(L.temporary).foregroundStyle(.orange) }
+                if s.active {
+                    HStack(spacing: 6) {
+                        Circle().fill(mint).frame(width: 7, height: 7)
+                        Text(L.frequency(s.rate)).monospacedDigit()
+                    }.foregroundStyle(Color.white.opacity(0.76))
+                } else {
+                    Text(L.waiting).foregroundStyle(Color.white.opacity(0.76))
+                }
+            }
+        }.frame(height: 38)
+    }
+    var empty: some View {
+        VStack(spacing: 18) {
+            ControllerArt(f: Live(), tint: tint).frame(height: 180).opacity(0.65)
+            Text(store.profile == nil ? L.needCable : L.disconnected).font(.title2.bold())
+            Text(L.empty).foregroundStyle(Color.white.opacity(0.76)).multilineTextAlignment(.center).frame(
+                maxWidth: 390)
+            if store.profile != nil {
+                Button(L.openProfiles) { store.section = .profiles }.buttonStyle(PillButtonStyle(color: nil))
+                    .disabled(store.frozen)
+            }
+        }.frame(height: 410).panel()
+    }
+}
+// Explicitly use the property wrapper on Command Line Tools without SwiftUIMacros.
+typealias ViewState<T> = SwiftUI.State<T>

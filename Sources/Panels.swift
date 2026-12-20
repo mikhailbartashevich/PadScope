@@ -1,0 +1,308 @@
+import SwiftUI
+
+extension MainView {
+    func diagnostics(_ s: Session, _ f: Live) -> some View {
+        let zone = store.profile?.deadZone ?? 5
+        return VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                trigger("L2", f.l, s.left.trigger)
+                ControllerArt(f: f, tint: tint).frame(maxWidth: .infinity).frame(height: 224)
+                    .shadow(color: .black.opacity(0.35), radius: 12, y: 9)
+                trigger("R2", f.r, s.right.trigger)
+            }.padding(.horizontal, 16).panel(14)
+            HStack(spacing: 14) {
+                meter(L.leftStick, f.a, s.left, tint, zone)
+                meter(L.rightStick, f.b, s.right, palette[1], zone)
+            }
+            HStack(spacing: 12) {
+                if let test = store.drift {
+                    if test.complete {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L.peak(test.count)).font(.callout).foregroundStyle(Color.white.opacity(0.76))
+                            Text(L.peaks(pct(test.peakA), pct(test.peakB))).font(.headline).foregroundStyle(
+                                max(test.peakA, test.peakB) * 100 > zone ? Color.orange : mint)
+                        }
+                    } else {
+                        VStack(alignment: .leading) {
+                            Text(L.releaseFive).font(.headline)
+                            ProgressView(value: test.progress).frame(maxWidth: 290)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L.rangeTest).font(.headline)
+                        Text(L.rangeInstructions).foregroundStyle(Color.white.opacity(0.76)).font(.callout)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button {
+                    store.resetSweep()
+                    store.drift = nil
+                } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 22, height: 23)
+                }.buttonStyle(PillButtonStyle(color: nil)).help(L.resetTests)
+                Button {
+                    store.drift = store.drift?.complete == false ? nil : DriftTest()
+                } label: {
+                    Label(store.drift?.complete == false ? L.stop : L.driftTest, systemImage: "timer")
+                        .padding(.horizontal, 5)
+                }.prominentGlass(tint)
+            }.padding(.horizontal, 4).panel(15)
+        }
+    }
+    func trigger(_ name: String, _ value: Double, _ maximum: Double) -> some View {
+        VStack(spacing: 9) {
+            Text(name).font(.headline).foregroundStyle(Color.white.opacity(0.76))
+            ZStack(alignment: .bottom) {
+                Capsule().fill(.white.opacity(0.1))
+                Capsule().fill(tint.gradient).frame(height: max(2, 88 * value))
+            }.frame(width: 13, height: 88)
+            Text("\(Int((100*value).rounded()))%").font(
+                .system(size: 20, weight: .semibold, design: .rounded)
+            ).monospacedDigit()
+            Text(L.maximum(Int((100 * maximum).rounded()))).font(.caption).foregroundStyle(
+                Color.white.opacity(0.76)
+            ).monospacedDigit()
+        }.frame(width: 96)
+    }
+    func meter(_ name: String, _ stick: Stick, _ sweep: Sweep, _ color: Color, _ zone: Double) -> some View {
+        HStack(spacing: 13) {
+            Scope(stick: stick, sweep: sweep, tint: color, zone: zone).frame(minWidth: 125, maxWidth: 176)
+                .frame(height: 158)
+            VStack(alignment: .leading, spacing: 7) {
+                Text(name).font(.headline)
+                Text(pct(stick.radius)).font(.system(size: 31, weight: .semibold, design: .rounded))
+                    .monospacedDigit().foregroundStyle(color)
+                Text(pair(stick)).font(.system(size: 11, design: .monospaced)).foregroundStyle(
+                    Color.white.opacity(0.76)
+                ).lineLimit(1).minimumScaleFactor(0.8)
+                Divider().padding(.vertical, 2)
+                Text(L.coverage(sweep.coverage)).font(.callout.weight(.medium)).monospacedDigit()
+                Text(L.threshold(Int(zone))).font(.caption).foregroundStyle(Color.white.opacity(0.76))
+            }.frame(minWidth: 125, maxWidth: .infinity, alignment: .leading)
+        }.panel(14)
+    }
+    func calibration(_ s: Session, _ f: Live) -> some View {
+        let g = store.guide
+        let z = store.profile?.deadZone ?? 5
+        return VStack(spacing: 16) {
+            VStack(spacing: 17) {
+                HStack(spacing: 11) {
+                    ForEach(0..<4) { i in
+                        let step = g?.step ?? -1
+                        Image(systemName: i < step ? "checkmark" : Guide.arrows[i])
+                            .font(.system(size: 18, weight: .bold)).frame(width: 44, height: 44)
+                            .foregroundStyle(i == step ? ink : i < step ? mint : .white.opacity(0.65))
+                            .background(i == step ? tint : .white.opacity(0.08), in: Circle())
+                    }
+                }
+                if let g {
+                    Text(L.step(g.step + 1)).smallTitle()
+                    Text(g.armed ? L.release : L.both + Guide.captions[g.step]).font(.title2.bold())
+                    ProgressView(value: g.progress).frame(width: 250)
+                } else {
+                    Text(L.calibrateCenter).font(.title2.bold())
+                    Text(L.instructions).multilineTextAlignment(.center).foregroundStyle(
+                        Color.white.opacity(0.76)
+                    ).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 60) {
+                    ForEach(0..<2) { i in
+                        let a = i == 0 ? f.a : f.b
+                        VStack(spacing: 5) {
+                            Scope(
+                                stick: a, sweep: Sweep(), tint: tint, zone: z,
+                                guided: g?.armed == false ? g?.step : nil
+                            ).frame(width: 164, height: 164)
+                            Text((i == 0 ? L.left : L.right) + pct(a.radius)).font(
+                                .headline.monospacedDigit())
+                        }
+                    }
+                }
+                if g == nil {
+                    Button {
+                        ask(.start)
+                    } label: {
+                        Label(L.startCalibration, systemImage: "scope").padding(.horizontal, 6)
+                    }.prominentGlass(tint).disabled(!store.canEdit)
+                } else {
+                    Button(L.abort) { ask(.cancel) }.buttonStyle(PillButtonStyle(color: nil)).disabled(
+                        store.busy != nil)
+                }
+            }.padding(.vertical, 5).panel()
+            if s.temporary && g == nil {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L.tempCalibration).font(.headline)
+                        Text(L.untilRestart).font(.callout).foregroundStyle(Color.white.opacity(0.76))
+                    }
+                    Spacer()
+                    Button(L.discard) { ask(.discard) }.buttonStyle(PillButtonStyle(color: nil))
+                    Button(L.saveDevice) { ask(.flash) }.prominentGlass(tint)
+                }.disabled(!store.canEdit).panel()
+            } else if g == nil {
+                HStack {
+                    Label(L.firmware(s.identity?.firmware ?? "—"), systemImage: "cpu")
+                    Spacer()
+                    if s.calibration != nil {
+                        Label(L.protected, systemImage: "lock.fill").foregroundStyle(mint)
+                    }
+                }.foregroundStyle(Color.white.opacity(0.76)).padding(.horizontal, 12)
+            }
+        }
+    }
+    func profiles(_ p: Profile) -> some View {
+        VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 15) {
+                HStack {
+                    Text(L.driftThreshold).font(.headline)
+                    Spacer()
+                    Text("\(Int(p.deadZone))%").font(.title3.bold()).foregroundStyle(tint)
+                }
+                Slider(
+                    value: Binding(
+                        get: { p.deadZone }, set: { value in store.update { $0.deadZone = value } }),
+                    in: 0...20, step: 1)
+                Text(L.thresholdExplanation).font(.callout).foregroundStyle(Color.white.opacity(0.76))
+            }.panel()
+            HStack {
+                Text(L.localProfiles).font(.title3.bold())
+                Spacer()
+                Button {
+                    saveKey = store.selected
+                    saveCalibration = store.session?.calibration
+                    title = L.profileNumber(p.snapshots.count + 1)
+                    saving = true
+                } label: {
+                    Label(L.saveCurrent, systemImage: "plus")
+                }.prominentGlass(tint).disabled(!store.canEdit)
+            }
+            ForEach(p.snapshots) { snap in
+                let current = store.session?.calibration == snap.calibration
+                HStack(spacing: 15) {
+                    Image(systemName: current ? "checkmark.circle.fill" : "square.stack.3d.up").font(.title2)
+                        .foregroundStyle(current ? mint : tint)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(snap.displayName).font(.headline).lineLimit(1)
+                            if current { Text(L.active).foregroundStyle(mint).font(.caption) }
+                        }
+                        Text(
+                            snap.date.formatted(
+                                .dateTime.day().month().year().hour().minute().locale(Language.current.locale)
+                            )
+                        ).font(.caption).foregroundStyle(Color.white.opacity(0.76))
+                        Text(snap.calibration.center).font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.76)).help(L.centers)
+                    }
+                    Spacer()
+                    if !current {
+                        Button(L.apply) { ask(.restore, snap) }.buttonStyle(PillButtonStyle(color: nil))
+                            .disabled(!store.canEdit)
+                    }
+                    Button {
+                        ask(.remove, snap)
+                    } label: {
+                        Image(systemName: "trash")
+                    }.buttonStyle(.borderless).foregroundStyle(Color.white.opacity(0.76)).disabled(
+                        p.snapshots.count <= 1 || store.frozen
+                    ).help(L.deleteLocal)
+                }.panel()
+            }
+            if p.snapshots.isEmpty { Text(L.firstSnapshot).foregroundStyle(Color.white.opacity(0.76)) }
+            Button(L.showFile) { NSWorkspace.shared.activateFileViewerSelecting([store.library.file]) }
+                .buttonStyle(.link)
+        }
+    }
+}
+
+struct Editor: View {
+    @ObservedObject var store: Store
+    let p: Profile
+    @Environment(\.dismiss) var dismiss
+    @ViewState private var name = ""
+    @ViewState private var color = 0
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(L.controller(p.suffix)).font(.title2.bold())
+            TextField(L.name, text: $name).textFieldStyle(.roundedBorder)
+            HStack(spacing: 17) {
+                ForEach(0..<palette.count, id: \.self) { i in
+                    Button {
+                        color = i
+                    } label: {
+                        Circle().fill(palette[i]).frame(width: 32, height: 32).overlay {
+                            if i == color { Image(systemName: "checkmark").bold().foregroundStyle(ink) }
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+            HStack {
+                Spacer()
+                Button(L.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L.save) {
+                    guard store.selected == p.id else {
+                        dismiss()
+                        return
+                    }
+                    if store.update({
+                        $0.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(28))
+                        $0.color = color
+                    }) {
+                        dismiss()
+                    }
+                }.prominentGlass(palette[color]).keyboardShortcut(.defaultAction).disabled(
+                    name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.frame(width: 350).padding(26).onAppear {
+            name = p.name
+            color = p.color
+        }
+    }
+}
+
+struct HelpView: View {
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 19) {
+            Text("PadScope").font(.title.bold())
+            Text(L.helpConnect)
+            Text(L.check).font(.headline)
+            Text(L.helpCheck)
+            Text(L.calibrate).font(.headline)
+            Text(L.helpCalibrate)
+            Text(L.profiles).font(.headline)
+            Text(L.helpProfiles)
+            HStack {
+                Spacer()
+                Button(L.gotIt) { dismiss() }.prominentGlass(palette[0]).keyboardShortcut(.defaultAction)
+            }
+        }.lineSpacing(2).fixedSize(horizontal: false, vertical: true).frame(width: 465).padding(28)
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    let color: Color?
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(color == nil ? Color.white : Color.black)
+            .padding(.horizontal, 13).frame(minHeight: 33)
+            .background {
+                if let color {
+                    Capsule().fill(color)
+                } else {
+                    Capsule().fill(.white.opacity(0.12)).glassEffect(.regular.interactive(), in: Capsule())
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(isEnabled ? 1 : 0.72)
+            .contentShape(Capsule())
+    }
+}
+extension View {
+    func prominentGlass(_ tint: Color) -> some View {
+        buttonStyle(PillButtonStyle(color: tint))
+    }
+}
