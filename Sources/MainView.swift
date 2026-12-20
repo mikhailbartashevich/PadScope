@@ -308,7 +308,7 @@ struct MainView: View {
                     Image(systemName: "pencil").frame(width: 23, height: 23)
                 }.buttonStyle(PillButtonStyle(color: nil)).disabled(store.frozen).help(L.editController)
             }
-            if let p = store.profile {
+            if let p = store.profile, store.session != nil || store.section == .profiles {
                 Text(p.finish?.name ?? L.unknownFinish)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
@@ -339,16 +339,21 @@ struct MainView: View {
     }
     var empty: some View {
         VStack(spacing: 18) {
-            ControllerArt(f: Live(), tint: tint, finish: store.profile?.finish ?? .white).frame(height: 180)
-                .opacity(0.65)
-            Text(store.profile == nil ? L.needCable : L.disconnected).font(.title2.bold())
-            Text(L.empty).foregroundStyle(Color.white.opacity(0.76)).multilineTextAlignment(.center).frame(
-                maxWidth: 390)
+            if store.session == nil {
+                OfflineControllerArt().frame(height: store.profile == nil ? 330 : 300)
+            } else {
+                ControllerArt(f: Live(), tint: tint, finish: store.profile?.finish ?? .white)
+                    .frame(height: 238)
+            }
+            VStack(spacing: 8) {
+                Text(store.profile == nil ? L.needCable : L.disconnected).font(.title2.bold())
+                Text(L.empty).foregroundStyle(Color.white.opacity(0.82)).frame(maxWidth: 410)
+            }.multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if store.profile != nil {
                 Button(L.openProfiles) { store.section = .profiles }.buttonStyle(PillButtonStyle(color: nil))
                     .disabled(store.frozen)
             }
-        }.frame(height: 410).panel()
+        }.padding(.vertical, 12).panel(22).clipShape(.rect(cornerRadius: 23))
     }
 }
 // Explicitly use the property wrapper on Command Line Tools without SwiftUIMacros.

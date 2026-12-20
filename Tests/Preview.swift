@@ -6,8 +6,10 @@ import SwiftUI
         app.setActivationPolicy(.accessory)
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
             ".build")
-        let store = Store(library: Library(folder: root.appendingPathComponent("PreviewData")))
-        store.start()
+        let offline = CommandLine.arguments.contains("--offline")
+        let folder = root.appendingPathComponent(offline ? "OfflinePreviewData" : "PreviewData")
+        let store = Store(library: Library(folder: folder))
+        if !offline { store.start() }
         let main = MainView(store: store)
         let host = NSHostingView(rootView: main)
         let win = NSWindow(
@@ -26,14 +28,38 @@ import SwiftUI
             try bitmap.representation(using: .png, properties: [:])!.write(
                 to: root.appendingPathComponent(name + ".png"))
         }
+        let previous = Language.current
+        defer { Language.current = previous }
+        if offline {
+            guard let image = OfflineControllerArt.image, image.isValid else {
+                throw Failure("Missing offline illustration")
+            }
+            for language in Language.allCases {
+                store.language = language
+                store.profiles = []
+                store.select("")
+                win.setContentSize(NSSize(width: 1120, height: 785))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+                try capture("welcome-" + language.rawValue)
+                let profile = Profile(
+                    id: "example", suffix: "0001", name: "DualSense 1", color: 0,
+                    factoryFinish: .white)
+                store.profiles = [profile]
+                store.select(profile.id)
+                win.setContentSize(NSSize(width: 1000, height: 705))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+                try capture("offline-" + language.rawValue)
+                precondition(store.profile?.finish == .white && store.session == nil)
+            }
+            win.orderOut(nil)
+            return
+        }
         RunLoop.main.run(until: Date().addingTimeInterval(2))
         precondition(store.error == nil)
         print(
             "active", store.reading != nil, "Hz", store.session?.rate ?? -1, "profiles", store.profiles.count,
             "time", ProcessInfo.processInfo.systemUptime, store.session?.live.time ?? -1, store.usbIssue ?? ""
         )
-        let previous = Language.current
-        defer { Language.current = previous }
         for language in Language.allCases {
             store.language = language
             for dark in [false, true] {

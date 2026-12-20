@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+/// Decorative cover art only. Never use it to identify a controller or render live input.
+struct OfflineControllerArt: View {
+    static let image: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "SpaceMarine", withExtension: "png") else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }()
+
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+            } else {
+                ControllerArt(f: Live(), tint: palette[0], finish: .cobalt)
+            }
+        }
+        .shadow(color: .black.opacity(0.52), radius: 16, y: 12)
+        .background {
+            RadialGradient(
+                colors: [Color(red: 0.21, green: 0.42, blue: 1).opacity(0.35), .clear],
+                center: .center, startRadius: 40, endRadius: 300
+            ).frame(width: 620, height: 600)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// The asset and every moving control share one 1536 × 1024 coordinate space.
 /// This geometry is shared by the shell shader and input overlay.
 private enum Layout {
