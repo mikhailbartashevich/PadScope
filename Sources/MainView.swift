@@ -16,12 +16,11 @@ extension View {
     }
 }
 enum Prompt: String, Identifiable {
-    case start, flash, cancel, discard, restore, remove
+    case start, cancel, discard, restore, remove
     var id: String { rawValue }
     var title: String {
         switch self {
         case .start: L.startTitle
-        case .flash: L.writeTitle
         case .cancel: L.stopTitle
         case .discard: L.restartTitle
         case .restore: L.applyTitle
@@ -31,7 +30,6 @@ enum Prompt: String, Identifiable {
     var action: String {
         switch self {
         case .start: L.start
-        case .flash: L.write
         case .cancel, .discard: L.restart
         case .restore: L.apply
         case .remove: L.delete
@@ -40,7 +38,6 @@ enum Prompt: String, Identifiable {
     var detail: String {
         switch self {
         case .start: L.startExplanation
-        case .flash: L.writeExplanation
         case .cancel, .discard: L.restartExplanation
         case .restore: L.applyExplanation
         case .remove: L.deleteExplanation
@@ -76,10 +73,9 @@ struct MainView: View {
                 VStack(spacing: 17) {
                     tabs
                     if let issue = store.usbIssue { notice(issue, .orange) }
-                    if let w = store.waiting {
-                        notice(L.rebooting + (store.profiles.first { $0.id == w.key }?.name ?? ""), tint)
-                    }
-                    if let busy = store.busy { notice(busy, tint) }
+                    if let issue = store.historyWarning { notice(issue, .orange) }
+                    if let busy = store.busy, store.write == nil { notice(busy, tint) }
+                    if store.offline { offlineStatus }
                     if let message = store.message {
                         HStack {
                             Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(mint)
@@ -103,32 +99,43 @@ struct MainView: View {
                             header
                             if store.section == .profiles, let p = store.profile {
                                 profiles(p)
-                            } else if let s = store.session, let f = store.reading {
+                            } else if let data = store.displayed {
                                 switch store.section {
-                                case .check: diagnostics(s, f)
+                                case .check: diagnostics(data, data.live)
                                 case .buttons:
                                     ButtonsView(
-                                        test: s.buttonTest, live: f, finish: store.profile?.finish ?? .white,
-                                        tint: tint, reset: store.resetButtons, review: store.reviewButtons)
+                                        test: data.buttonTest, live: data.live,
+                                        finish: store.profile?.finish ?? .white,
+                                        tint: tint, offline: store.offline, reset: store.resetButtons,
+                                        review: store.reviewButtons)
                                 case .info:
                                     InfoView(
-                                        session: s, live: f, tint: tint, finish: store.profile?.factoryFinish,
+                                        data: data, session: store.session, tint: tint,
+                                        finish: store.profile?.factoryFinish,
                                         refresh: { store.refreshDetails() }
-                                    ).id(s.port.id)
-                                case .calibrate: calibration(s, f)
+                                    ).id(store.session?.port.id)
+                                case .calibrate:
+                                    if let s = store.session {
+                                        calibration(s, data.live)
+                                    } else {
+                                        offlineCalibration(data)
+                                    }
                                 case .profiles: EmptyView()
                                 }
                             } else {
                                 empty
                             }
                         }.padding(.horizontal, 2).padding(.bottom, 12)
-                    }.id(store.section)
+                    }.id(store.section).id(store.selected)
                 }.padding(.trailing, 10).padding(.top, 6)
             }.padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 15)
         }
         .foregroundStyle(Color.white).tint(tint).environment(\.locale, store.language.locale)
         .preferredColorScheme(.dark)
         .frame(minWidth: 1000, minHeight: 705)
+        .sheet(isPresented: Binding(get: { store.write != nil }, set: { if !$0 { store.closeWrite() } })) {
+            WriteSheet(store: store, tint: tint)
+        }
         .sheet(isPresented: $edit) { if let p = store.profile { Editor(store: store, p: p) } }
         .sheet(isPresented: $help) { HelpView() }
         .sheet(isPresented: $saving) {
@@ -158,7 +165,7 @@ struct MainView: View {
             let label = name + "  ·  " + (store.profile?.suffix ?? "")
             let action = { perform(item) }
             let primary: Alert.Button =
-                [.remove, .flash, .cancel, .discard].contains(item)
+                [.remove, .cancel, .discard].contains(item)
                 ? .destructive(Text(item.action), action: action)
                 : .default(Text(item.action), action: action)
             return Alert(
@@ -187,7 +194,6 @@ struct MainView: View {
         }
         switch item {
         case .start: store.startGuide()
-        case .flash: store.saveToPad()
         case .cancel, .discard: store.restart()
         case .restore: if let target { store.restore(target) }
         case .remove: if let target { store.update { $0.snapshots.removeAll { $0.id == target.id } } }
@@ -197,6 +203,25 @@ struct MainView: View {
         Label(text, systemImage: color == .orange ? "exclamationmark.triangle" : "hourglass").foregroundStyle(
             color
         ).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    var offlineStatus: some View {
+        HStack(spacing: 12) {
+            Label(L.offline, systemImage: "cable.connector.slash").font(.headline).foregroundStyle(.orange)
+            Spacer()
+            if let date = store.lastSeen(store.selected) {
+                Label(
+                    L.text("Last snapshot", "Последний снимок") + "  ·  " + L.recorded(date),
+                    systemImage: "clock"
+                )
+                .monospacedDigit()
+            } else {
+                Text(
+                    L.text(
+                        "No snapshot yet. Connect once to save readings.",
+                        "Снимка ещё нет. Подключите геймпад, чтобы сохранить данные."))
+            }
+        }.padding(.horizontal, 15).padding(.vertical, 11)
+            .background(.orange.opacity(0.10), in: .rect(cornerRadius: 14))
     }
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -229,11 +254,18 @@ struct MainView: View {
                                         }
                                     }.font(.caption.monospacedDigit()).foregroundStyle(
                                         Color.white.opacity(0.82))
+                                    if !online, let date = store.lastSeen(p.id) {
+                                        Text(L.shortDate(date)).font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                    }
                                 }
                                 Spacer(minLength: 0)
                                 Circle().fill(online ? mint : .secondary.opacity(0.35)).frame(
                                     width: 7, height: 7)
-                            }.padding(.horizontal, 12).frame(height: 62).contentShape(Rectangle())
+                            }.padding(.horizontal, 12).frame(
+                                height: online || store.lastSeen(p.id) == nil ? 62 : 75
+                            ).contentShape(Rectangle())
                                 .background(color.opacity(current ? 0.15 : 0), in: .rect(cornerRadius: 16))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 16).stroke(
@@ -319,6 +351,10 @@ struct MainView: View {
                             + (p.finish?.name ?? L.unknownFinish))
             }
             Spacer()
+            if store.offline, let data = store.displayed {
+                BatteryBadge(power: data.live.power, compact: true)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
             if let s = store.session {
                 if s.temporary { Text(L.temporary).foregroundStyle(.orange) }
                 if s.active {

@@ -1,17 +1,55 @@
 import SwiftUI
 
 @main struct Preview {
+    // A standalone library lets us exercise selection and the cold-start path without USB.
+    static func seedHistory(_ db: Library) throws {
+        let finishes: [Finish] = [.white, .midnight, .cobalt, .cosmic]
+        var profiles = [Profile]()
+        for (index, finish) in finishes.enumerated() {
+            let id = "preview-\(index)"
+            var profile = Profile(
+                id: id, suffix: "000\(index + 1)", name: "DualSense \(index + 1)",
+                color: index, factoryFinish: finish)
+            let values = Calibration(values: [
+                498, 490, 530, 511, 3497, 3440, 3509, 3493, 2048 + index, 2044, 2050, 2052,
+            ])
+            profile.save("", values, origin: .initial)
+            profiles.append(profile)
+            let date = Date().addingTimeInterval(-Double(423 + index * 4210))
+            var data = ControllerReading(owner: id, date: date)
+            data.calibration = values
+            data.live.power = Battery(0x15 + UInt8(index))
+            data.live.a = Stick(128 + UInt8(index), 127)
+            data.live.b = Stick(128, 128)
+            data.rate = 250
+            data.threshold = profile.deadZone
+            data.left.add(Stick(255, 128), 1)
+            data.left.add(data.live.a, 0)
+            data.powerSample = PowerSample(millivolts: 3870, thermistor: 10000)
+            for button in PadButton.allCases.prefix(10 + index) {
+                data.buttonTest.record(button.bit)
+                data.buttonTest.record(0)
+            }
+            try db.saveReading(data)
+        }
+        try db.write(profiles)
+    }
+
     @MainActor static func main() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
             ".build")
-        let offline = CommandLine.arguments.contains("--offline")
-        let folder = root.appendingPathComponent(offline ? "OfflinePreviewData" : "PreviewData")
-        let store = Store(library: Library(folder: folder))
+        let history = CommandLine.arguments.contains("--history")
+        let offline = history || CommandLine.arguments.contains("--offline")
+        let folder = root.appendingPathComponent(
+            history ? "HistoryPreview" : offline ? "OfflinePreviewData" : "PreviewData")
+        let db = Library(folder: folder)
+        if history { try seedHistory(db) }
+        let store = Store(library: db)
         if !offline { store.start() }
         let main = MainView(store: store)
-        let host = NSHostingView(rootView: main)
+        let host = NSHostingView(rootView: AnyView(main))
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1120, height: 785),
             styleMask: [.titled, .fullSizeContentView, .closable, .resizable], backing: .buffered,
@@ -30,6 +68,44 @@ import SwiftUI
         }
         let previous = Language.current
         defer { Language.current = previous }
+        if history {
+            for language in Language.allCases {
+                store.language = language
+                for section in SectionID.allCases {
+                    store.section = section
+                    for (i, p) in store.profiles.enumerated().reversed() {
+                        store.select(p.id)
+                        precondition(store.offline && !store.canEdit && store.reading == nil)
+                        precondition(
+                            store.displayed?.owner == p.id && store.displayed?.buttonTest.total == 10 + i)
+                        precondition(store.displayed?.date == store.lastSeen(p.id))
+                    }
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+                    try capture("snapshot-\(language.rawValue)-\(section.rawValue)")
+                }
+            }
+            // Only simulate the presentation model. No calls to Device or Store.confirmWrite.
+            guard let c = store.displayed?.calibration else { throw Failure("No sample calibration") }
+            var request = WriteRequest(
+                key: "demo", label: "DualSense 1  ·  0001", portID: 1, expected: c, calibrated: true)
+            win.setContentSize(NSSize(width: 520, height: 330))
+            func panel(_ name: String) throws {
+                host.rootView = AnyView(
+                    WritePanel(request: request, tint: palette[0], confirm: {}, close: {})
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(ink))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                try capture("write-" + name)
+            }
+            try panel("confirm")
+            precondition(request.begin(key: "demo", portID: 1, values: c, ready: true))
+            try panel("writing")
+            request.written()
+            try panel("verifying")
+            request.verify(key: "demo", portID: 2, values: c)
+            try panel("saved")
+            win.orderOut(nil)
+            return
+        }
         if offline {
             guard let image = OfflineControllerArt.image, image.isValid else {
                 throw Failure("Missing offline illustration")
@@ -85,6 +161,12 @@ import SwiftUI
             print("Peaks", pct(result.peakA), pct(result.peakB))
         }
         try capture("verdict")
+        store.flushReadings()
+        let reopened = Store(library: db)
+        reopened.select(store.selected)
+        precondition(reopened.offline && !reopened.canEdit)
+        precondition(
+            reopened.displayed?.details?.firmware != nil && reopened.displayed?.lastTest?.complete == true)
         win.setContentSize(NSSize(width: 1000, height: 705))
         for section in [SectionID.check, .buttons, .info] {
             store.section = section

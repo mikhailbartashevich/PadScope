@@ -69,7 +69,7 @@ struct Library {
     }
 }
 
-struct Stick: Equatable {
+struct Stick: Equatable, Codable {
     var x: Double = 0, y: Double = 0
     init() {}
     init(_ x: UInt8, _ y: UInt8) {
@@ -85,7 +85,7 @@ struct Stick: Equatable {
     func close(to s: Stick) -> Bool { max(abs(x - s.x), abs(y - s.y)) <= 3.1 / 127.5 }
 }
 
-struct Live {
+struct Live: Codable {
     func matchesInput(_ other: Live) -> Bool {
         a == other.a && b == other.b && l == other.l && r == other.r && face == other.face
             && buttons == other.buttons && system == other.system
@@ -120,7 +120,7 @@ struct Live {
 }
 
 /// One bin per five degrees. Coverage is independent of the order of movement.
-struct Sweep {
+struct Sweep: Codable {
     var bins = [Double](repeating: 0, count: 72)
     var trigger = 0.0
     var triggerReleased = false
@@ -134,7 +134,7 @@ struct Sweep {
     }
 }
 
-struct RestSample {
+struct RestSample: Codable {
     private(set) var peak = 0.0
     private(set) var mean = Stick()
     private var count = 0
@@ -151,7 +151,7 @@ enum CenterAdvice: Equatable {
 }
 
 /// Repeating a test without moving the stick doesn't verify its return to center.
-struct CenterHistory {
+struct CenterHistory: Codable {
     private var previous: RestSample?
     private var latest: RestSample?
     private var moved = false
@@ -184,7 +184,7 @@ struct CenterHistory {
     }
 }
 
-struct DriftTest {
+struct DriftTest: Codable {
     var start: Double?
     var last: Double = 0
     var count = 0

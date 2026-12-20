@@ -1,6 +1,6 @@
 import Foundation
 
-struct TouchPoint: Equatable {
+struct TouchPoint: Equatable, Codable {
     let x, y: Int
     init?(_ packed: UInt32) {
         guard packed & 0x80 == 0 else { return nil }
@@ -10,8 +10,8 @@ struct TouchPoint: Equatable {
     }
 }
 
-struct Battery: Equatable {
-    enum State: UInt8 {
+struct Battery: Equatable, Codable {
+    enum State: UInt8, Codable {
         case discharging, charging, full
         case outOfRange = 10
         case temperature = 11
@@ -65,7 +65,7 @@ extension Array where Element == UInt8 {
     }
 }
 
-struct Firmware {
+struct Firmware: Codable {
     let build: String
     let type, series, hardware, version, update, updateInfo, sbl, venom, spider: Int
     init?(_ bytes: [UInt8]) {
@@ -96,7 +96,7 @@ struct Firmware {
     }
 }
 
-struct PowerSample {
+struct PowerSample: Codable {
     let millivolts: Int?
     let thermistor: Int?
     var estimatedCelsius: Double? {
@@ -112,7 +112,7 @@ struct PowerSample {
 
 /// Standard DualSense counters. Offsets exclude the leading status byte.
 /// Erased fields are unavailable, distinct from a recorded zero.
-struct Usage {
+struct Usage: Codable {
     let records, active, charging, haptics, leftTrigger, rightTrigger: Int?
     let charges, fullCharges, chargers, usb, bluetooth, timeouts, headsets, headphones: Int?
     let sdp, cdp, dcp, typeC15, typeC30, otherUSB: Int?

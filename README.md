@@ -14,7 +14,7 @@ Use macOS 26 or newer and a USB data cable. The packaged build targets Apple sil
 2. Open **Diagnostics**. The controller diagram responds to buttons and stick movement. Trace both rims slowly and squeeze each trigger fully. Reset clears the measured coverage and trigger peaks.
 3. Release both sticks and run **Drift test**. The result is the largest radial offset observed over five seconds. Test several releases from different directions. The threshold in **Profiles** only affects the display.
 4. To adjust centers, choose **Calibration → Start calibration**. Move both sticks to the highlighted corner, hold briefly and release them completely. Wait for the next arrow. Repeat for all four corners.
-5. Check the temporary result in **Diagnostics**. Restart the controller to discard it or use **Save to DualSense** to persist it. The app verifies the settings after the controller reconnects.
+5. Check the temporary result in **Diagnostics**. Restart the controller to discard it or choose **Save to DualSense** and confirm with **Write** once. The progress window stays open through writing and verification. PadScope blocks repeat clicks and reports success only after the same controller reconnects with all 12 expected values.
 
 **Keep the cable connected throughout calibration and saving.** Close other calibration utilities first. This is an unofficial hardware procedure. An interrupted or incorrect write can affect controller operation. Calibration cannot repair worn or sticking hardware. This app adjusts centers only and does not recalibrate the outer limits.
 
@@ -29,6 +29,12 @@ If a control stays silent or stuck, choose **I tried every button** after trying
 Click the battery or open **Info**. The battery level and charging state come from live USB reports. The pad reports ten-percent bands, so ≈15% represents 10–19%. A full charge is explicitly reported. Voltage and the estimated temperature refresh every ten seconds while **Info** is open. Temperature assumes a 10 kΩ NTC thermistor with a beta of 3950. The sensor characteristics are undocumented.
 
 The page also shows the board revision, firmware, audio flags, raw motion readings, touch coordinates and calibration values. **Refresh** rereads the optional identifiers and firmware counters. Supported controllers report usage, charges, connections, errors, stick travel and button activity. A dash means unavailable. Counters may be incomplete and cannot establish remaining battery capacity, button life or stick wear.
+
+### Offline readings
+
+Select a disconnected controller to see its **Offline** status, date and time on all five tabs. Diagnostics and Buttons show the last readings and test results. Calibration shows the values at capture. Profiles marks matching local backups. Info gives firmware and counters their own timestamp because they can be older than the last input. A controller needs to connect once after upgrading to 1.3 to populate this view.
+
+PadScope keeps one automatic snapshot per controller in `~/Library/Application Support/PadScope/LastReadings/`. It updates during use, on disconnect and on normal quit. These files are for display only. Named calibration backups remain in `Controllers.json`. The [Iron Warriors illustration](Docs/Artwork.md#offline-illustration) appears on the welcome screen and in offline diagnostics.
 
 ### Controller colors
 
@@ -62,7 +68,11 @@ open dist/PadScope.app
 
 The build produces a locally signed app and a ZIP for the build machine's architecture. The core suite uses a fake USB transport. Run `Tools/finishes.sh` to render a sample gallery and a button test in `.build/` without a controller. For an optional read-only hardware check with one connected controller, run `Tools/preview.sh && .build/preview`. This opens a test window, renders both languages under both appearances and runs a drift test. The private test files in `.build/` include controller details. Keep them out of source control.
 
+Run `Tools/preview.sh && .build/preview --history` for screenshots of four simulated controllers, both languages and the write dialog without USB. Use `.build/preview --offline` to check the welcome screen and a profile without readings.
+
 - `Sources/HID.c` handles USB discovery and input buffering.
+- `Sources/History.swift` stores the latest readings and filters device identifiers.
+- `Sources/WriteRequest.swift` tracks a confirmed write through restart and verification.
 - `Sources/Device.swift` implements feature reports, identity checks and write protection.
 - `Sources/Telemetry.swift` reads battery, firmware and optional usage reports.
 - `Sources/ButtonTest.swift` maps digital inputs and tracks press and release events.

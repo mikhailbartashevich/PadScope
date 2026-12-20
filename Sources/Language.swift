@@ -133,8 +133,15 @@ enum L {
             "This does not change the settings in your controller.",
             "Параметры в геймпаде останутся без изменений.")
     }
-    static var rebooting: String {
-        text("Restarting and checking the saved settings…  ", "Перезапуск и проверка записи…  ")
+    static func recorded(_ date: Date) -> String {
+        date.formatted(
+            .dateTime.day().month(.abbreviated).year().hour().minute().second().locale(
+                Language.current.locale))
+    }
+    static func shortDate(_ date: Date) -> String {
+        date.formatted(
+            .dateTime.day().month(.twoDigits).year(.twoDigits).hour().minute().locale(Language.current.locale)
+        )
     }
     static var saveTitle: String { text("Save profile on this Mac", "Сохранить профиль на Mac") }
     static var profileName: String { text("Profile name", "Название профиля") }

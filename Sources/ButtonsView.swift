@@ -20,6 +20,7 @@ struct ButtonsView: View {
     let live: Live
     let finish: Finish
     let tint: Color
+    let offline: Bool
     let reset: () -> Void
     let review: () -> Void
 
@@ -29,6 +30,14 @@ struct ButtonsView: View {
 
     private var message: String {
         if test.complete { return L.buttonSuccess }
+        if offline {
+            if test.flagged != 0 {
+                return L.text("Incomplete response", "Неполный отклик") + " · " + names(test.flagged)
+            }
+            return L.text(
+                "Last recorded presses and releases. Reconnect to run a new test.",
+                "Последние нажатия и отпускания. Для нового теста подключите геймпад.")
+        }
         if test.repeated != 0 {
             let keys = names(test.repeated)
             return L.text(
@@ -73,7 +82,7 @@ struct ButtonsView: View {
                     Text("\(test.total) / \(PadButton.allCases.count)").monospacedDigit()
                         .font(.headline).foregroundStyle(test.complete ? mint : tint)
                     Spacer()
-                    if !test.complete {
+                    if !offline && !test.complete {
                         Button(
                             test.review
                                 ? L.text("Try again", "Проверить ещё раз")
@@ -83,9 +92,11 @@ struct ButtonsView: View {
                         )
                         .buttonStyle(PillButtonStyle(color: nil))
                     }
-                    Button(action: reset) {
-                        Label(L.text("Reset", "Сбросить"), systemImage: "arrow.counterclockwise")
-                    }.buttonStyle(PillButtonStyle(color: nil))
+                    if !offline {
+                        Button(action: reset) {
+                            Label(L.text("Reset", "Сбросить"), systemImage: "arrow.counterclockwise")
+                        }.buttonStyle(PillButtonStyle(color: nil))
+                    }
                 }
                 ProgressView(value: Double(test.total), total: Double(PadButton.allCases.count))
                     .tint(test.complete ? mint : tint)

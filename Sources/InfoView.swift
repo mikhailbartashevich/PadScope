@@ -35,7 +35,7 @@ private func duration(_ seconds: Int?) -> String {
 }
 private func hexString(_ value: Int?, digits: Int = 8) -> String {
     guard let value else { return "—" }
-    return String(format: "0x%0*X", Int32(digits), UInt32(value))
+    return String(format: "0x%0*X", Int32(digits), UInt32(clamping: value))
 }
 
 private typealias InfoRow = (String, String)
@@ -66,19 +66,27 @@ private struct InfoCard: View {
 }
 
 struct InfoView: View {
-    let session: Session
-    let live: Live
+    let data: ControllerReading
+    let session: Session?
+    private var live: Live { data.live }
     let tint: Color
     let finish: Finish?
     let refresh: () -> Void
     @ViewState private var reveal = false
-    private var details: ControllerDetails { session.details ?? ControllerDetails() }
+    private var details: DeviceFacts { data.details ?? DeviceFacts(ControllerDetails()) }
     private var fw: Firmware? { details.firmware }
     private var usage: Usage? { details.usage }
 
     var body: some View {
         VStack(spacing: 14) {
             overview
+            if session == nil, let date = data.detailsDate {
+                Label(
+                    L.text("Firmware and counters", "Прошивка и счётчики") + "  ·  " + L.recorded(date),
+                    systemImage: "clock"
+                )
+                .font(.callout).foregroundStyle(.white.opacity(0.82))
+            }
             HStack(alignment: .top, spacing: 14) {
                 hardware
                 battery
@@ -87,11 +95,19 @@ struct InfoView: View {
                 firmware
                 sensors
             }.fixedSize(horizontal: false, vertical: true)
-            if let calibration = session.calibration { parameters(calibration) }
-            identifiers
+            if let calibration = data.calibration { CalibrationValues(calibration: calibration) }
+            if let current = session?.details {
+                identifiers(current)
+            } else if session == nil {
+                Text(
+                    L.text(
+                        "Full identifiers are available only while connected.",
+                        "Полные номера доступны только при подключении.")
+                ).foregroundStyle(.white.opacity(0.82))
+            }
             if let usage {
                 counters(usage)
-            } else if !session.readingDetails {
+            } else if session?.readingDetails != true {
                 Text(
                     L.text(
                         "This controller did not return usage counters.",
@@ -113,9 +129,11 @@ struct InfoView: View {
             highlight(L.text("Battery", "Заряд"), live.power.label, mint)
             highlight(L.text("Active time", "Время работы"), duration(usage?.active), tint)
             highlight(L.text("Full charges", "Полных зарядок"), number(usage?.fullCharges), .white)
-            Button(action: refresh) {
-                Label(L.text("Refresh", "Обновить"), systemImage: "arrow.clockwise")
-            }.buttonStyle(PillButtonStyle(color: nil)).disabled(session.readingDetails)
+            if let session {
+                Button(action: refresh) {
+                    Label(L.text("Refresh", "Обновить"), systemImage: "arrow.clockwise")
+                }.buttonStyle(PillButtonStyle(color: nil)).disabled(session.readingDetails)
+            }
         }.panel()
     }
     private var hardware: some View {
@@ -125,7 +143,7 @@ struct InfoView: View {
                 (L.text("Model", "Модель"), "Sony DualSense"),
                 (L.text("Board", "Плата"), fw?.board ?? "—"),
                 (L.detectedFinish, finish?.name ?? "—"),
-                (L.text("Connection", "Подключение"), L.frequency(session.rate)),
+                (L.text("Connection", "Подключение"), data.rate > 0 ? L.frequency(data.rate) : "USB"),
                 ("USB VID / PID", "054C / 0CE6"),
                 (
                     L.text("Write protection", "Защита записи"),
@@ -136,7 +154,7 @@ struct InfoView: View {
             ])
     }
     private var battery: some View {
-        let sample = session.powerSample
+        let sample = data.powerSample
         let voltage = sample?.millivolts.map { "\($0)" + L.text(" mV", " мВ") }
         let temperature = sample?.estimatedCelsius.map { "≈\(Int($0.rounded())) °C" }
         return InfoCard(
@@ -154,7 +172,7 @@ struct InfoView: View {
         InfoCard(
             L.text("Firmware", "Прошивка"), "cpu",
             [
-                (L.text("Build", "Сборка"), fw?.build ?? session.identity?.firmware ?? "—"),
+                (L.text("Build", "Сборка"), fw?.build ?? data.firmwareDate ?? "—"),
                 (L.text("Update", "Обновление"), hexString(fw?.update, digits: 4)),
                 (L.text("Update flags", "Флаги обновления"), hexString(fw?.updateInfo, digits: 2)),
                 (L.text("Version", "Версия"), hexString(fw?.version)),
@@ -193,31 +211,7 @@ struct InfoView: View {
                 ),
             ])
     }
-    private func parameters(_ calibration: Calibration) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(L.text("Stick calibration", "Калибровка стиков"), systemImage: "scope").font(.headline)
-            Grid(horizontalSpacing: 12, verticalSpacing: 7) {
-                GridRow {
-                    Text(L.text("Axis", "Ось")).gridColumnAlignment(.leading)
-                    ForEach(["LX", "LY", "RX", "RY"], id: \.self) { key in
-                        Text(key).frame(maxWidth: .infinity)
-                    }
-                }.foregroundStyle(.white.opacity(0.8))
-                ForEach([0, 2, 1], id: \.self) { row in
-                    GridRow {
-                        Text(
-                            [
-                                L.text("Minimum", "Минимум"), L.text("Maximum", "Максимум"),
-                                L.text("Center", "Центр"),
-                            ][row])
-                        ForEach(0..<4) { i in Text(String(calibration.values[4 * row + i])).monospacedDigit()
-                        }
-                    }
-                }
-            }
-        }.panel(16)
-    }
-    private var identifiers: some View {
+    private func identifiers(_ details: ControllerDetails) -> some View {
         func value(_ id: String?) -> String {
             id.map { ControllerDetails.masked($0, reveal: reveal) } ?? "—"
         }
@@ -314,5 +308,33 @@ struct InfoView: View {
                     ),
                 ])
         }
+    }
+}
+
+struct CalibrationValues: View {
+    let calibration: Calibration
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(L.text("Stick calibration", "Калибровка стиков"), systemImage: "scope").font(.headline)
+            Grid(horizontalSpacing: 12, verticalSpacing: 7) {
+                GridRow {
+                    Text(L.text("Axis", "Ось")).gridColumnAlignment(.leading)
+                    ForEach(["LX", "LY", "RX", "RY"], id: \.self) { key in
+                        Text(key).frame(maxWidth: .infinity)
+                    }
+                }.foregroundStyle(.white.opacity(0.8))
+                ForEach([0, 2, 1], id: \.self) { row in
+                    GridRow {
+                        Text(
+                            [
+                                L.text("Minimum", "Минимум"), L.text("Maximum", "Максимум"),
+                                L.text("Center", "Центр"),
+                            ][row])
+                        ForEach(0..<4) { i in Text(String(calibration.values[4 * row + i])).monospacedDigit()
+                        }
+                    }
+                }
+            }
+        }.panel(16)
     }
 }

@@ -22,9 +22,10 @@ struct PadScopeApp: App {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = Store()
+    func applicationWillTerminate(_ notification: Notification) { store.flushReadings() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if store.busy != nil || store.waiting != nil {
+        if store.busy != nil || store.write?.phase.running == true {
             if let w = sender.windows.first { w.makeKeyAndOrderFront(nil) }
             NSSound.beep()
             return .terminateCancel

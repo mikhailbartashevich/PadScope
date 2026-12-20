@@ -41,18 +41,23 @@ extension CenterAdvice {
 }
 
 extension MainView {
-    func diagnostics(_ s: Session, _ f: Live) -> some View {
-        let zone = store.profile?.deadZone ?? 5
-        let finished = store.drift?.complete == true
+    func diagnostics(_ s: ControllerReading, _ f: Live) -> some View {
+        let zone = s.threshold
+        let test = store.offline ? s.lastTest : store.drift
+        let finished = test?.complete == true
         let left = finished ? s.leftHistory.advice(threshold: zone, calibrated: s.calibratedHere) : nil
         let right = finished ? s.rightHistory.advice(threshold: zone, calibrated: s.calibratedHere) : nil
         return VStack(spacing: 14) {
             HStack(spacing: 14) {
                 trigger("L2", f.l, s.left)
-                ControllerArt(f: f, tint: tint, finish: store.profile?.finish ?? .white).frame(
-                    maxWidth: .infinity
-                ).frame(height: 218)
-                    .shadow(color: .black.opacity(0.35), radius: 12, y: 9)
+                Group {
+                    if store.offline {
+                        OfflineControllerArt()
+                    } else {
+                        ControllerArt(f: f, tint: tint, finish: store.profile?.finish ?? .white)
+                            .shadow(color: .black.opacity(0.35), radius: 12, y: 9)
+                    }
+                }.frame(maxWidth: .infinity).frame(height: 218)
                 trigger("R2", f.r, s.right)
             }.padding(.horizontal, 16).panel(14)
             HStack(spacing: 14) {
@@ -60,7 +65,7 @@ extension MainView {
                 meter(L.rightStick, f.b, s.right, palette[1], zone, right)
             }
             HStack(spacing: 12) {
-                if let test = store.drift {
+                if let test {
                     if test.complete {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L.peak(test.count)).font(.callout).foregroundStyle(Color.white.opacity(0.76))
@@ -81,6 +86,11 @@ extension MainView {
                             }
                         }
                     }
+                } else if store.offline {
+                    Text(
+                        L.text(
+                            "No completed drift test in this snapshot.",
+                            "В этом снимке нет завершённого теста дрейфа."))
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L.text("Center and travel", "Центр и ход")).font(.headline)
@@ -93,17 +103,19 @@ extension MainView {
                     }
                 }
                 Spacer(minLength: 0)
-                Button {
-                    store.resetSweep()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise").frame(width: 22, height: 23)
-                }.buttonStyle(PillButtonStyle(color: nil)).help(L.resetTests)
-                Button {
-                    store.drift = store.drift?.complete == false ? s.lastTest : DriftTest()
-                } label: {
-                    Label(store.drift?.complete == false ? L.stop : L.driftTest, systemImage: "timer")
-                        .padding(.horizontal, 5)
-                }.prominentGlass(tint)
+                if !store.offline {
+                    Button {
+                        store.resetSweep()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise").frame(width: 22, height: 23)
+                    }.buttonStyle(PillButtonStyle(color: nil)).help(L.resetTests)
+                    Button {
+                        store.drift = store.drift?.complete == false ? s.lastTest : DriftTest()
+                    } label: {
+                        Label(store.drift?.complete == false ? L.stop : L.driftTest, systemImage: "timer")
+                            .padding(.horizontal, 5)
+                    }.prominentGlass(tint)
+                }
             }.padding(.horizontal, 4).panel(15)
             if let left, let right {
                 VStack(alignment: .leading, spacing: 10) {
@@ -127,11 +139,13 @@ extension MainView {
                     ? L.text(
                         "Full stick travel and trigger release recorded.",
                         "Полный ход стиков и возврат курков подтверждены.")
-                    : L.rangeInstructions + " "
-                        + L.text(
-                            "Gaps show unverified directions. Repeat slowly before judging the range.",
-                            "Разрывы на круге показывают непроверенные направления. Медленно повторите полный оборот."
-                        ),
+                    : store.offline
+                        ? L.text("Full travel was not recorded.", "Полный ход не зафиксирован.")
+                        : L.rangeInstructions + " "
+                            + L.text(
+                                "Gaps show unverified directions. Repeat slowly before judging the range.",
+                                "Разрывы на круге показывают непроверенные направления. Медленно повторите полный оборот."
+                            ),
                 systemImage: rangeOK ? "checkmark.circle.fill" : "info.circle"
             )
             .font(.callout).foregroundStyle(rangeOK ? mint : .white.opacity(0.82))
@@ -259,7 +273,7 @@ extension MainView {
                     }
                     Spacer()
                     Button(L.discard) { ask(.discard) }.buttonStyle(PillButtonStyle(color: nil))
-                    Button(L.saveDevice) { ask(.flash) }.prominentGlass(tint)
+                    Button(L.saveDevice) { store.requestWrite() }.prominentGlass(tint)
                 }.disabled(!store.canEdit).panel()
             } else if g == nil {
                 HStack {
@@ -272,6 +286,27 @@ extension MainView {
             }
         }
     }
+    func offlineCalibration(_ data: ControllerReading) -> some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 14) {
+                meter(L.leftStick, data.live.a, data.left, tint, data.threshold, nil)
+                meter(L.rightStick, data.live.b, data.right, palette[1], data.threshold, nil)
+            }
+            if let c = data.calibration { CalibrationValues(calibration: c) }
+            HStack {
+                if data.temporary {
+                    Label(L.tempCalibration, systemImage: "clock").foregroundStyle(.orange)
+                }
+                Text(
+                    L.text(
+                        "Connect this controller to calibrate or write settings.",
+                        "Для калибровки или записи настроек подключите этот геймпад."))
+                Spacer()
+                Button(L.openProfiles) { store.section = .profiles }.buttonStyle(PillButtonStyle(color: nil))
+            }.panel()
+        }
+    }
+
     func profiles(_ p: Profile) -> some View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 15) {
@@ -284,6 +319,11 @@ extension MainView {
                     value: Binding(
                         get: { p.deadZone }, set: { value in store.update { $0.deadZone = value } }),
                     in: 0...20, step: 1)
+                if store.offline, let data = store.displayed {
+                    Text(
+                        L.text("Threshold at capture", "Порог на момент снимка") + " · "
+                            + String(Int(data.threshold)) + "%")
+                }
                 Text(L.thresholdExplanation).font(.callout).foregroundStyle(Color.white.opacity(0.76))
             }.panel()
             HStack {
@@ -299,14 +339,17 @@ extension MainView {
                 }.prominentGlass(tint).disabled(!store.canEdit)
             }
             ForEach(p.snapshots) { snap in
-                let current = store.session?.calibration == snap.calibration
+                let current = store.displayed?.calibration == snap.calibration
                 HStack(spacing: 15) {
                     Image(systemName: current ? "checkmark.circle.fill" : "square.stack.3d.up").font(.title2)
                         .foregroundStyle(current ? mint : tint)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(snap.displayName).font(.headline).lineLimit(1)
-                            if current { Text(L.active).foregroundStyle(mint).font(.caption) }
+                            if current {
+                                Text(store.offline ? L.text("At capture", "На момент снимка") : L.active)
+                                    .foregroundStyle(mint).font(.caption)
+                            }
                         }
                         Text(
                             snap.date.formatted(

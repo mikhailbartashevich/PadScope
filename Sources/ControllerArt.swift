@@ -20,10 +20,12 @@ struct OfflineControllerArt: View {
         }
         .shadow(color: .black.opacity(0.52), radius: 16, y: 12)
         .background {
-            RadialGradient(
-                colors: [Color(red: 0.21, green: 0.42, blue: 1).opacity(0.35), .clear],
-                center: .center, startRadius: 40, endRadius: 300
-            ).frame(width: 620, height: 600)
+            EllipticalGradient(
+                colors: [
+                    Color(red: 0.84, green: 0.70, blue: 0.72).opacity(0.19),
+                    Color(red: 0.59, green: 0.51, blue: 0.68).opacity(0.11), .clear,
+                ], center: UnitPoint(x: 0.5, y: 0.43), startRadiusFraction: 0.12, endRadiusFraction: 0.56
+            ).scaleEffect(x: 1.65, y: 1.30).allowsHitTesting(false)
         }
         .accessibilityHidden(true)
     }

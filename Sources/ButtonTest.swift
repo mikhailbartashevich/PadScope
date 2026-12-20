@@ -1,7 +1,7 @@
 import Foundation
 
 /// Bits 4...18 are in USB report order. The hat is expanded into bits 0...3.
-enum PadButton: Int, CaseIterable {
+enum PadButton: Int, CaseIterable, Codable {
     case up, right, down, left
     case square, cross, circle, triangle
     case l1, r1, l2, r2, create, options, l3, r3
@@ -58,7 +58,7 @@ extension Live {
 
 /// Track transitions on every report, including taps shorter than a display frame.
 /// A key held on entry or reset must be released and pressed again.
-struct ButtonTest {
+struct ButtonTest: Codable {
     private var previous: UInt32
     private var pending: UInt32 = 0
     private(set) var verified: UInt32 = 0

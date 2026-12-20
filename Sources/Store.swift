@@ -33,6 +33,10 @@ enum SectionID: String, CaseIterable {
     var readingDetails = false
     var powerSample: PowerSample?
     var nextPowerCheck = 0.0
+    var nextCheckpoint = 0.0
+    var observedAt: Date?
+    var detailsDate: Date?
+    var attemptedDetails = false
     var left = Sweep(), right = Sweep()
     var leftHistory = CenterHistory(), rightHistory = CenterHistory()
     var calibratedHere = false
@@ -42,6 +46,16 @@ enum SectionID: String, CaseIterable {
     var firstTime = 0.0
     var count = 0, rate = 0
     init(_ p: Port) { port = p }
+
+    func reading(for profile: Profile) -> ControllerReading? {
+        guard let date = observedAt, identity?.key == profile.id else { return nil }
+        return ControllerReading(
+            owner: profile.id, date: date, live: live, rate: rate, left: left, right: right,
+            leftHistory: leftHistory, rightHistory: rightHistory, lastTest: lastTest,
+            buttonTest: buttonTest, calibration: calibration, calibratedHere: calibratedHere,
+            temporary: temporary, threshold: profile.deadZone, firmwareDate: identity?.firmware,
+            powerSample: powerSample, details: details.map(DeviceFacts.init), detailsDate: detailsDate)
+    }
     func ingest(_ f: Live) {
         live = f
         left.add(f.a, f.l)
@@ -78,7 +92,16 @@ enum SectionID: String, CaseIterable {
     @Published var guide: Guide?
     @Published var drift: DriftTest?
     @Published var usbIssue: String?
-    @Published var waiting: (key: String, values: Calibration, deadline: Date, calibrated: Bool)?
+    @Published private(set) var write: WriteRequest?
+    @Published private(set) var historyWarning: String?
+    private var history = [String: ControllerReading]()
+    var offline: Bool { session == nil && profile != nil }
+    var displayed: ControllerReading? {
+        guard let profile else { return nil }
+        if let s = session { return s.active ? s.reading(for: profile) : nil }
+        return history[profile.id]
+    }
+    func lastSeen(_ key: String) -> Date? { history[key]?.date }
     var library: Library
     private var sessions = [UInt64: Session]()
     private var timer: Timer?
@@ -93,7 +116,7 @@ enum SectionID: String, CaseIterable {
     private let queue = DispatchQueue(label: "PadScope.features", qos: .userInitiated)
     var profile: Profile? { profiles.first { $0.id == selected } }
     var session: Session? { find(selected) }
-    var frozen: Bool { busy != nil || guide != nil || waiting != nil }
+    var frozen: Bool { busy != nil || guide != nil || write != nil }
     var reading: Live? { session.flatMap { $0.active ? $0.live : nil } }
     var canEdit: Bool { session?.calibration != nil && reading != nil && !frozen && writable }
     var online: Int { sessions.values.filter { $0.identity != nil }.count }
@@ -106,6 +129,7 @@ enum SectionID: String, CaseIterable {
         do {
             profiles = try library.read()
             selected = profiles.first?.id ?? ""
+            for p in profiles { history[p.id] = library.lastReading(p.id) }
         } catch {
             writable = false
             self.error = error.localizedDescription
@@ -142,6 +166,47 @@ enum SectionID: String, CaseIterable {
             return false
         }
     }
+    // A separate atomic file per controller keeps display data out of calibration backups.
+    private func checkpoint(_ s: Session) {
+        guard let key = s.identity?.key, find(key) === s,
+            let profile = profiles.first(where: { $0.id == key }),
+            var value = s.reading(for: profile)
+        else { return }
+        s.nextCheckpoint = ProcessInfo.processInfo.systemUptime + 20
+        if let previous = history[key], value.details == nil {
+            value.details = previous.details
+            value.detailsDate = previous.detailsDate
+        }
+        history[key] = value
+        do {
+            try library.saveReading(value)
+            if historyWarning != nil { historyWarning = nil }
+        } catch {
+            if historyWarning == nil {
+                historyWarning = L.text(
+                    "Could not save offline readings.", "Не удалось сохранить данные для офлайн-просмотра.")
+            }
+        }
+    }
+
+    // Include input already delivered between the last timer tick and disconnect or quit.
+    // Finishing a session must never advance a calibration guide.
+    private func finishReading(_ s: Session) {
+        let n = Int(drainUSB(s.port.handle, &frameBuffer, 512))
+        let checkingButtons = session === s && section == .buttons
+        for i in 0..<n {
+            ingest(Live(frameBuffer[i]), into: s, first: i == 0, checkingButtons: checkingButtons)
+        }
+        if n > 0 {
+            s.observedAt = Date(
+                timeIntervalSinceNow: -max(0, ProcessInfo.processInfo.systemUptime - s.live.time))
+        }
+        checkpoint(s)
+    }
+
+    func flushReadings() {
+        for s in sessions.values { finishReading(s) }
+    }
     func resetSweep() {
         session?.left = Sweep()
         session?.right = Sweep()
@@ -149,6 +214,7 @@ enum SectionID: String, CaseIterable {
         session?.rightHistory = CenterHistory()
         session?.lastTest = nil
         drift = nil
+        if let s = session { checkpoint(s) }
         objectWillChange.send()
     }
 
@@ -159,6 +225,7 @@ enum SectionID: String, CaseIterable {
     func resetButtons() {
         guard let s = session else { return }
         s.buttonTest = ButtonTest(held: s.live.pressed)
+        checkpoint(s)
         objectWillChange.send()
     }
     func reviewButtons() {
@@ -168,13 +235,19 @@ enum SectionID: String, CaseIterable {
         } else {
             s.buttonTest.confirmAttempts()
         }
+        checkpoint(s)
         objectWillChange.send()
     }
 
     // Optional reports stay out of preflight and never invalidate a calibration.
-    func refreshDetails(powerOnly: Bool = false) {
-        guard section == .info, !frozen, let s = session, s.active, !s.readingDetails else { return }
+    func refreshDetails() {
+        guard section == .info, let s = session else { return }
+        refreshDetails(s, powerOnly: false)
+    }
+    private func refreshDetails(_ s: Session, powerOnly: Bool) {
+        guard !frozen, s.active, !s.readingDetails, let key = s.identity?.key, find(key) === s else { return }
         s.readingDetails = true
+        s.attemptedDetails = true
         if !powerOnly { objectWillChange.send() }
         queue.async { [self] in
             let d = Device(io: s.port)
@@ -182,10 +255,14 @@ enum SectionID: String, CaseIterable {
             let power = d.powerSample()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.sessions[s.port.id] === s else { return }
-                if let details { s.details = details }
-                s.powerSample = power
+                if let details, details.firmware != nil {
+                    s.details = details
+                    s.detailsDate = Date()
+                }
+                if power.millivolts != nil || power.thermistor != nil { s.powerSample = power }
                 s.readingDetails = false
                 s.nextPowerCheck = ProcessInfo.processInfo.systemUptime + 10
+                self.checkpoint(s)
                 self.objectWillChange.send()
             }
         }
@@ -196,6 +273,7 @@ enum SectionID: String, CaseIterable {
         let count = Int(scanUSB(&ids, 32))
         let visible = Set(ids.prefix(count))
         for id in Array(sessions.keys) where !visible.contains(id) {
+            if let s = sessions[id] { finishReading(s) }
             if let s = sessions.removeValue(forKey: id), s.identity?.key == selected {
                 if guide != nil { error = L.lost }
                 guide = nil
@@ -234,10 +312,7 @@ enum SectionID: String, CaseIterable {
             Set(keys).count != keys.count
             ? L.duplicate : sessions.values.first { $0.identity == nil && $0.warning != nil }?.warning
         if issue != usbIssue { usbIssue = issue }
-        if let w = waiting, w.deadline < Date() {
-            waiting = nil
-            error = L.timeout
-        }
+        if case .verifying(let deadline) = write?.phase, Date() >= deadline { write?.expire() }
     }
     private func register(_ s: Session, _ info: Identity, _ finish: Finish?) {
         if !profiles.contains(where: { $0.id == info.key }) {
@@ -254,18 +329,25 @@ enum SectionID: String, CaseIterable {
         if writable {
             do { try library.write(profiles) } catch { self.error = error.localizedDescription }
         }
-        if let w = waiting, w.key == info.key, find(info.key) === s {
-            waiting = nil
-            if s.calibration == w.values {
-                message = L.saved
+        if let w = write, case .verifying = w.phase, w.key == info.key, find(info.key) === s {
+            write?.verify(key: info.key, portID: s.port.id, values: s.calibration)
+            if write?.phase == .saved {
                 s.calibratedHere = w.calibrated
                 s.temporary = false
-            } else {
-                error = L.mismatch
             }
         }
         if !frozen && session == nil { select(info.key) }
     }
+    private func ingest(_ frame: Live, into s: Session, first: Bool, checkingButtons: Bool) {
+        if checkingButtons {
+            if (!s.active && first) || frame.time - s.live.time > 0.12 {
+                s.buttonTest.resume(held: frame.pressed)
+            }
+            if s.buttonTest.record(frame.pressed) { measurementsChanged = true }
+        }
+        s.ingest(frame)
+    }
+
     private func tick() {
         let t = ProcessInfo.processInfo.systemUptime
         if t >= nextScan {
@@ -284,19 +366,14 @@ enum SectionID: String, CaseIterable {
             var ready = false
             for i in 0..<n {
                 let f = Live(frameBuffer[i])
-                if checkingButtons {
-                    if (!was && i == 0) || f.time - s.live.time > 0.12 {
-                        s.buttonTest.resume(held: f.pressed)
-                    }
-                    if s.buttonTest.record(f.pressed) { measurementsChanged = true }
-                }
-                s.ingest(f)
+                ingest(f, into: s, first: i == 0, checkingButtons: checkingButtons)
                 if chosen === s && (f.l > 0 || f.r > 0 || f.a.radius > 0.90 || f.b.radius > 0.90) {
                     measurementsChanged = true
                 }
                 if g != nil { ready = g?.add(f) == true }
                 test?.add(f)
             }
+            if n > 0 { s.observedAt = Date(timeIntervalSinceNow: -max(0, t - s.live.time)) }
             s.active = s.live.time > 0 && abs(t - s.live.time) < 0.75
             if was && !s.active && chosen === s && drift?.complete == false {
                 drift = s.lastTest
@@ -308,6 +385,7 @@ enum SectionID: String, CaseIterable {
                     s.leftHistory.finish(test.left)
                     s.rightHistory.finish(test.right)
                     s.lastTest = test
+                    checkpoint(s)
                 }
                 drift = test
             }
@@ -315,11 +393,14 @@ enum SectionID: String, CaseIterable {
                 guide = g
                 if ready && s.active && abs(t - s.live.time) < 0.08 { takeSample(s, g) }
             }
-        }
-        if section == .info, let chosen, chosen.active, !chosen.readingDetails,
-            t >= chosen.nextPowerCheck
-        {
-            refreshDetails(powerOnly: chosen.details != nil)
+            if s.active && s.identity != nil {
+                if !s.attemptedDetails {
+                    refreshDetails(s, powerOnly: false)
+                } else if chosen === s && section == .info && t >= s.nextPowerCheck {
+                    refreshDetails(s, powerOnly: s.details != nil)
+                }
+                if t >= s.nextCheckpoint || power != s.live.power || !was { checkpoint(s) }
+            }
         }
         if t >= nextDraw, let chosen, chosen.active,
             section == .info || measurementsChanged || !lastDrawn.matchesInput(chosen.live)
@@ -346,7 +427,7 @@ enum SectionID: String, CaseIterable {
                 self.busy = nil
                 guard self.session === s else {
                     self.guide = nil
-                    self.error = L.unplugged
+                    self.operationFailed(L.unplugged)
                     return
                 }
                 switch result {
@@ -355,10 +436,13 @@ enum SectionID: String, CaseIterable {
                     self.guide = nil
                     s.calibration = nil
                     s.warning = L.tryRestart
-                    self.error = e.localizedDescription
+                    self.operationFailed(e.localizedDescription)
                 }
             }
         }
+    }
+    private func operationFailed(_ text: String) {
+        if write?.phase.running == true { write?.fail(text) } else { error = text }
     }
     private func backup(_ c: Calibration, _ origin: Snapshot.Origin) -> Bool {
         if profile?.snapshots.contains(where: { $0.calibration == c }) == true {
@@ -424,20 +508,41 @@ enum SectionID: String, CaseIterable {
             self.section = .calibrate
         }
     }
-    func saveToPad() {
-        guard canEdit, let s = session, s.temporary, let c = s.calibration, backup(c, .deviceSave) else {
+    func requestWrite() {
+        guard canEdit, let s = session, let p = profile, s.temporary, let c = s.calibration else { return }
+        write = WriteRequest(
+            key: selected, label: p.name + "  ·  " + p.suffix, portID: s.port.id,
+            expected: c, calibrated: s.calibratedHere)
+    }
+    func closeWrite() {
+        guard write?.phase.running != true else { return }
+        write = nil
+    }
+    func confirmWrite() {
+        guard var request = write, request.phase == .confirm else { return }
+        let current = session
+        let ready =
+            current?.active == true && current?.temporary == true && guide == nil && busy == nil && writable
+        let accepted = request.begin(
+            key: selected, portID: current?.port.id, values: current?.calibration, ready: ready)
+        write = request
+        guard accepted, let s = current else { return }
+        let key = request.key
+        let values = request.expected
+        guard backup(values, .deviceSave) else {
+            write?.fail(error ?? L.badLibrary)
+            error = nil
             return
         }
-        let key = selected
         run(s, L.writing) { d in
-            try d.persist(key: key, expected: c)
+            try d.persist(key: key, expected: values)
         } finish: { _ in
-            self.waiting = (key, c, Date().addingTimeInterval(18), s.calibratedHere)
+            self.write?.written()
             self.queue.async { Device(io: s.port).reboot() }
         }
     }
     func restart() {
-        guard busy == nil, waiting == nil, let s = session else { return }
+        guard busy == nil, write == nil, let s = session else { return }
         guide = nil
         s.calibration = nil
         s.temporary = false
