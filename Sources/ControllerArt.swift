@@ -253,7 +253,7 @@ struct ControllerArt: View {
             for side in 0...1 {
                 let origin = Layout.sticks[side]
                 let stick = side == 0 ? f.a : f.b
-                let pressed = f.buttons & (64 << side) != 0
+                let pressed = f.isDown(side == 0 ? .l3 : .r3)
                 let motion = min(1, stick.radius)
                 let travel = 42 / max(1, stick.radius)
                 let center = CGPoint(x: origin.x + stick.x * travel, y: origin.y + stick.y * travel)
@@ -286,13 +286,13 @@ struct ControllerArt: View {
                 let mirror =
                     side == 0
                     ? CGAffineTransform.identity : CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 1536, ty: 0)
-                if f.buttons & (16 << side) != 0 {
+                if f.isDown(side == 0 ? .create : .options) {
                     var path = Path(
                         roundedRect: CGRect(x: -18, y: -35, width: 36, height: 70), cornerRadius: 18)
                     path = path.applying(CGAffineTransform(translationX: 400, y: 130).rotated(by: -0.23))
                     illuminate(path.applying(mirror), tint)
                 }
-                if f.buttons & (1 << side) != 0 {
+                if f.isDown(side == 0 ? .l1 : .r1) {
                     var p = Path()
                     p.move(to: .init(x: 194, y: 69))
                     p.addQuadCurve(to: .init(x: 393, y: 35), control: .init(x: 264, y: 41))
@@ -301,7 +301,7 @@ struct ControllerArt: View {
                     p.closeSubpath()
                     illuminate(p.applying(mirror), tint)
                 }
-                let trigger = side == 0 ? f.l : f.r
+                let trigger = max(side == 0 ? f.l : f.r, f.isDown(side == 0 ? .l2 : .r2) ? 0.6 : 0)
                 if trigger > 0 {
                     var p = Path()
                     p.move(to: .init(x: 208, y: 43))
@@ -310,14 +310,23 @@ struct ControllerArt: View {
                 }
             }
             for i in 0..<4 {
-                if f.face & [128, 64, 32, 16][i] != 0 { illuminate(Layout.disk(Layout.face[i], 51), tint) }
-                if [2 * i, (2 * i + 1) % 8, (2 * i + 7) % 8].contains(f.face & 15) {
+                if f.isDown([.triangle, .circle, .cross, .square][i]) {
+                    illuminate(Layout.disk(Layout.face[i], 51), tint)
+                }
+                if f.isDown([.up, .right, .down, .left][i]) {
                     illuminate(Layout.directions[i], tint)
                 }
             }
-            if f.system & 1 != 0 { illuminate(Layout.disk(.init(x: 768, y: 519), 59), tint) }
-            if f.system & 2 != 0 { illuminate(Layout.pad, tint) }
-            if f.system & 4 != 0 {
+            if f.isDown(.ps) { illuminate(Layout.disk(.init(x: 768, y: 519), 59), tint) }
+            if f.isDown(.touchpad) { illuminate(Layout.pad, tint) }
+            for point in [f.firstTouch, f.secondTouch].compactMap({ $0 }) {
+                let v = CGFloat(point.y) / 1080
+                let x = 768 + (CGFloat(point.x) / 1920 - 0.5) * (536 - 125 * v)
+                let mark = Layout.disk(CGPoint(x: x, y: 58 + 270 * v), 22)
+                context.fill(mark, with: .color(ink))
+                context.stroke(mark, with: .color(mint), lineWidth: 9)
+            }
+            if f.isDown(.mute) {
                 illuminate(
                     Path(roundedRect: .init(x: 728, y: 603, width: 80, height: 22), cornerRadius: 11), .orange
                 )

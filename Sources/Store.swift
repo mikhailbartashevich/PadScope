@@ -1,10 +1,12 @@
 import SwiftUI
 
 enum SectionID: String, CaseIterable {
-    case check, calibrate, profiles
+    case check, buttons, calibrate, profiles, info
     var title: String {
         switch self {
         case .check: L.check
+        case .buttons: L.buttons
+        case .info: L.info
         case .calibrate: L.calibrate
         case .profiles: L.profiles
         }
@@ -12,6 +14,8 @@ enum SectionID: String, CaseIterable {
     var symbol: String {
         switch self {
         case .check: "waveform.path.ecg"
+        case .buttons: "gamecontroller"
+        case .info: "info.circle"
         case .calibrate: "scope"
         case .profiles: "square.stack.3d.up"
         }
@@ -24,7 +28,15 @@ enum SectionID: String, CaseIterable {
     var calibration: Calibration?
     var warning: String?
     var live = Live()
+    var buttonTest = ButtonTest()
+    var details: ControllerDetails?
+    var readingDetails = false
+    var powerSample: PowerSample?
+    var nextPowerCheck = 0.0
     var left = Sweep(), right = Sweep()
+    var leftHistory = CenterHistory(), rightHistory = CenterHistory()
+    var calibratedHere = false
+    var lastTest: DriftTest?
     var temporary = false
     var active = false
     var firstTime = 0.0
@@ -34,6 +46,8 @@ enum SectionID: String, CaseIterable {
         live = f
         left.add(f.a, f.l)
         right.add(f.b, f.r)
+        leftHistory.observe(f.a)
+        rightHistory.observe(f.b)
         if firstTime == 0 { firstTime = f.time }
         count += 1
         if f.time - firstTime >= 1 {
@@ -52,15 +66,19 @@ enum SectionID: String, CaseIterable {
         }
     }
     @Published var profiles: [Profile] = []
-    @Published var selected = ""
-    @Published var section = SectionID.check
+    @Published var selected = "" {
+        didSet { if selected != oldValue { resumeButtons() } }
+    }
+    @Published var section = SectionID.check {
+        didSet { if section != oldValue { resumeButtons() } }
+    }
     @Published var busy: String?
     @Published var message: String?
     @Published var error: String?
     @Published var guide: Guide?
     @Published var drift: DriftTest?
     @Published var usbIssue: String?
-    @Published var waiting: (key: String, values: Calibration, deadline: Date)?
+    @Published var waiting: (key: String, values: Calibration, deadline: Date, calibrated: Bool)?
     var library: Library
     private var sessions = [UInt64: Session]()
     private var timer: Timer?
@@ -69,7 +87,7 @@ enum SectionID: String, CaseIterable {
     private var nextDraw = 0.0
     private var lastDrawn = Live()
     private var lastRate = -1
-    private var sweepChanged = false
+    private var measurementsChanged = false
     private var writable = true
     // Serialize feature reports. A second request could consume the first response.
     private let queue = DispatchQueue(label: "PadScope.features", qos: .userInitiated)
@@ -108,7 +126,7 @@ enum SectionID: String, CaseIterable {
     func select(_ key: String) {
         guard !frozen else { return }
         selected = key
-        drift = nil
+        drift = session?.lastTest
         message = nil
     }
     @discardableResult func update(_ body: (inout Profile) -> Void) -> Bool {
@@ -127,7 +145,50 @@ enum SectionID: String, CaseIterable {
     func resetSweep() {
         session?.left = Sweep()
         session?.right = Sweep()
+        session?.leftHistory = CenterHistory()
+        session?.rightHistory = CenterHistory()
+        session?.lastTest = nil
+        drift = nil
         objectWillChange.send()
+    }
+
+    private func resumeButtons() {
+        guard section == .buttons, let s = session else { return }
+        s.buttonTest.resume(held: s.live.pressed)
+    }
+    func resetButtons() {
+        guard let s = session else { return }
+        s.buttonTest = ButtonTest(held: s.live.pressed)
+        objectWillChange.send()
+    }
+    func reviewButtons() {
+        guard let s = session, s.active else { return }
+        if s.buttonTest.review {
+            s.buttonTest.retry()
+        } else {
+            s.buttonTest.confirmAttempts()
+        }
+        objectWillChange.send()
+    }
+
+    // Optional reports stay out of preflight and never invalidate a calibration.
+    func refreshDetails(powerOnly: Bool = false) {
+        guard section == .info, !frozen, let s = session, s.active, !s.readingDetails else { return }
+        s.readingDetails = true
+        if !powerOnly { objectWillChange.send() }
+        queue.async { [self] in
+            let d = Device(io: s.port)
+            let details = powerOnly ? nil : d.details()
+            let power = d.powerSample()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.sessions[s.port.id] === s else { return }
+                if let details { s.details = details }
+                s.powerSample = power
+                s.readingDetails = false
+                s.nextPowerCheck = ProcessInfo.processInfo.systemUptime + 10
+                self.objectWillChange.send()
+            }
+        }
     }
 
     private func scan() {
@@ -197,6 +258,7 @@ enum SectionID: String, CaseIterable {
             waiting = nil
             if s.calibration == w.values {
                 message = L.saved
+                s.calibratedHere = w.calibrated
                 s.temporary = false
             } else {
                 error = L.mismatch
@@ -214,34 +276,59 @@ enum SectionID: String, CaseIterable {
         for s in sessions.values {
             let n = Int(drainUSB(s.port.handle, &frameBuffer, 512))
             let was = s.active
+            let power = s.live.power
+            let checkingButtons = chosen === s && section == .buttons
             let tracking = chosen === s && guide != nil && busy == nil
             var g = tracking ? guide : nil
             var test = chosen === s && drift?.complete == false ? drift : nil
             var ready = false
             for i in 0..<n {
                 let f = Live(frameBuffer[i])
+                if checkingButtons {
+                    if (!was && i == 0) || f.time - s.live.time > 0.12 {
+                        s.buttonTest.resume(held: f.pressed)
+                    }
+                    if s.buttonTest.record(f.pressed) { measurementsChanged = true }
+                }
                 s.ingest(f)
                 if chosen === s && (f.l > 0 || f.r > 0 || f.a.radius > 0.90 || f.b.radius > 0.90) {
-                    sweepChanged = true
+                    measurementsChanged = true
                 }
                 if g != nil { ready = g?.add(f) == true }
                 test?.add(f)
             }
             s.active = s.live.time > 0 && abs(t - s.live.time) < 0.75
-            if was != s.active { objectWillChange.send() }
-            if let test, n > 0 { drift = test }
+            if was && !s.active && chosen === s && drift?.complete == false {
+                drift = s.lastTest
+                test = nil
+            }
+            if was != s.active || power != s.live.power { objectWillChange.send() }
+            if let test, n > 0 {
+                if test.complete {
+                    s.leftHistory.finish(test.left)
+                    s.rightHistory.finish(test.right)
+                    s.lastTest = test
+                }
+                drift = test
+            }
             if let g, n > 0 {
                 guide = g
                 if ready && s.active && abs(t - s.live.time) < 0.08 { takeSample(s, g) }
             }
         }
+        if section == .info, let chosen, chosen.active, !chosen.readingDetails,
+            t >= chosen.nextPowerCheck
+        {
+            refreshDetails(powerOnly: chosen.details != nil)
+        }
         if t >= nextDraw, let chosen, chosen.active,
-            sweepChanged || !lastDrawn.matchesInput(chosen.live) || lastRate != chosen.rate
+            section == .info || measurementsChanged || !lastDrawn.matchesInput(chosen.live)
+                || lastRate != chosen.rate
         {
             lastDrawn = chosen.live
             lastRate = chosen.rate
-            sweepChanged = false
-            nextDraw = t + (section == .profiles ? 0.5 : 1.0 / 30)
+            measurementsChanged = false
+            nextDraw = t + (section == .profiles ? 0.5 : section == .info ? 0.12 : 1.0 / 30)
             objectWillChange.send()
         }
     }
@@ -312,6 +399,7 @@ enum SectionID: String, CaseIterable {
             if let c {
                 self.guide = nil
                 s.temporary = true
+                s.calibratedHere = true
                 s.calibration = c
                 _ = self.backup(c, .after)
                 self.message = L.testNow
@@ -330,7 +418,7 @@ enum SectionID: String, CaseIterable {
         } finish: { _ in
             s.calibration = snap.calibration
             s.temporary = true
-            self.drift = nil
+            s.calibratedHere = false
             self.resetSweep()
             self.message = L.applied(snap.displayName)
             self.section = .calibrate
@@ -344,7 +432,7 @@ enum SectionID: String, CaseIterable {
         run(s, L.writing) { d in
             try d.persist(key: key, expected: c)
         } finish: { _ in
-            self.waiting = (key, c, Date().addingTimeInterval(18))
+            self.waiting = (key, c, Date().addingTimeInterval(18), s.calibratedHere)
             self.queue.async { Device(io: s.port).reboot() }
         }
     }

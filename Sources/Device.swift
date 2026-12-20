@@ -72,7 +72,7 @@ struct Device {
         for _ in 0..<6 {
             pause(20000)
             let r = try io.get(0x81)
-            if r[1] == a && r[2] == b && r[3] == 2 { return r }
+            if r.count == 64 && r.starts(with: [0x81, a, b, 2]) { return r }
         }
         throw Failure(L.queryFailed)
     }

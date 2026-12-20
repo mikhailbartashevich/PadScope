@@ -77,6 +77,7 @@ struct Stick: Equatable {
         self.y = (Double(y) - 127.5) / 127.5
     }
     var radius: Double { hypot(x, y) }
+    static let minimumRadius = Stick(128, 128).radius
     var corner: Int? {
         guard radius > 0.72, abs(x) > 0.30, abs(y) > 0.30 else { return nil }
         return (x > 0 ? 1 : 0) + (y > 0 ? 2 : 0)
@@ -88,11 +89,16 @@ struct Live {
     func matchesInput(_ other: Live) -> Bool {
         a == other.a && b == other.b && l == other.l && r == other.r && face == other.face
             && buttons == other.buttons && system == other.system
+            && firstTouch == other.firstTouch && secondTouch == other.secondTouch
     }
     var a = Stick(), b = Stick()
     var l = 0.0, r = 0.0
     var face = 8, buttons = 0, system = 0
     var time = 0.0
+    var power = Battery(0x30)
+    var audio: UInt8 = 0
+    var gyro = SIMD3<Int16>.zero, acceleration = SIMD3<Int16>.zero
+    var firstTouch: TouchPoint?, secondTouch: TouchPoint?
     init() {}
     init(_ f: Frame) {
         time = Double(f.time) * 1e-9
@@ -103,6 +109,12 @@ struct Live {
         face = Int(f.face)
         buttons = Int(f.buttons)
         system = Int(f.system)
+        power = Battery(f.power)
+        audio = f.audio
+        gyro = SIMD3(f.gx, f.gy, f.gz)
+        acceleration = SIMD3(f.ax, f.ay, f.az)
+        firstTouch = TouchPoint(f.touch1)
+        secondTouch = TouchPoint(f.touch2)
     }
     var released: Bool { a.radius < 0.12 && b.radius < 0.12 && l == 0 && r == 0 && buttons & 0xC0 == 0 }
 }
@@ -111,12 +123,64 @@ struct Live {
 struct Sweep {
     var bins = [Double](repeating: 0, count: 72)
     var trigger = 0.0
+    var triggerReleased = false
     var coverage: Int { Int((100 * Double(bins.filter { $0 >= 0.90 }.count) / Double(bins.count)).rounded()) }
     mutating func add(_ s: Stick, _ value: Double) {
         trigger = max(trigger, value)
+        if trigger == 1 && value == 0 { triggerReleased = true }
         guard s.radius > 0.1 else { return }
         let i = (Int((atan2(s.y, s.x) * 36 / .pi).rounded()) + 72) % 72
         bins[i] = max(bins[i], s.radius)
+    }
+}
+
+struct RestSample {
+    private(set) var peak = 0.0
+    private(set) var mean = Stick()
+    private var count = 0
+    mutating func add(_ stick: Stick) {
+        count += 1
+        peak = max(peak, stick.radius)
+        mean.x += (stick.x - mean.x) / Double(count)
+        mean.y += (stick.y - mean.y) / Double(count)
+    }
+}
+
+enum CenterAdvice: Equatable {
+    case normal, retest, calibrate, inspect, unstable
+}
+
+/// Repeating a test without moving the stick doesn't verify its return to center.
+struct CenterHistory {
+    private var previous: RestSample?
+    private var latest: RestSample?
+    private var moved = false
+    mutating func observe(_ stick: Stick) {
+        if stick.radius > 0.5 { moved = true }
+    }
+    mutating func finish(_ reading: RestSample) {
+        previous = moved ? latest : nil
+        latest = reading
+        moved = false
+    }
+    func advice(threshold: Double, calibrated: Bool) -> CenterAdvice? {
+        guard let latest else { return nil }
+        // The middle of an 8-bit axis falls between 127 and 128.
+        let limit = max(threshold / 100, Stick.minimumRadius)
+        if latest.peak <= limit { return .normal }
+        guard let previous, previous.peak > limit else { return .retest }
+        let a = previous.mean
+        let b = latest.mean
+        let aligned = a.x * b.x + a.y * b.y > 0.8 * a.radius * b.radius
+        let consistent =
+            a.radius > limit && b.radius > limit && aligned
+            && previous.peak - a.radius <= 0.02 && latest.peak - b.radius <= 0.02
+        if consistent {
+            // The center guide requires the sticks to return within 12%.
+            return calibrated || max(a.radius, b.radius) >= 0.12 ? .inspect : .calibrate
+        }
+        if min(previous.peak, latest.peak) > limit + 0.02 { return .unstable }
+        return .retest
     }
 }
 
@@ -124,7 +188,9 @@ struct DriftTest {
     var start: Double?
     var last: Double = 0
     var count = 0
-    var peakA = 0.0, peakB = 0.0
+    var left = RestSample(), right = RestSample()
+    var peakA: Double { left.peak }
+    var peakB: Double { right.peak }
     var complete: Bool { progress >= 1 }
     var progress: Double { min(1, max(0, (last - (start ?? last)) / 5)) }
     mutating func add(_ f: Live) {
@@ -134,8 +200,8 @@ struct DriftTest {
         if start == nil { start = f.time }
         last = f.time
         count += 1
-        peakA = max(peakA, f.a.radius)
-        peakB = max(peakB, f.b.radius)
+        left.add(f.a)
+        right.add(f.b)
     }
 }
 

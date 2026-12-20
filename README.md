@@ -18,6 +18,18 @@ Use macOS 26 or newer and a USB data cable. The packaged build targets Apple sil
 
 **Keep the cable connected throughout calibration and saving.** Close other calibration utilities first. This is an unofficial hardware procedure. An interrupted or incorrect write can affect controller operation. Calibration cannot repair worn or sticking hardware. This app adjusts centers only and does not recalibrate the outer limits.
 
+### Buttons
+
+Open **Buttons** and press and release each of the 19 controls. Push the sticks down for L3 and R3. Press the touchpad until it clicks. Finger contacts appear separately. A filled dot means held, a check means a complete press and release, and an empty circle means untested. Hover over a control for its count. The check runs on the selected controller while this tab is open. Changing tabs or controllers keeps completed checks for the current connection.
+
+If a control stays silent or stuck, choose **I tried every button** after trying them all. Retry the highlighted controls individually and confirm the second attempt. An unresolved control warrants a cross-check in another app after reconnecting. The test cannot distinguish an electrical fault from a mechanical problem. **Reset** clears only the local test.
+
+### Battery and controller details
+
+Click the battery or open **Info**. The battery level and charging state come from live USB reports. The pad reports ten-percent bands, so ≈15% represents 10–19%. A full charge is explicitly reported. Voltage and the estimated temperature refresh every ten seconds while **Info** is open. Temperature assumes a 10 kΩ NTC thermistor with a beta of 3950. The sensor characteristics are undocumented.
+
+The page also shows the board revision, firmware, audio flags, raw motion readings, touch coordinates and calibration values. **Refresh** rereads the optional identifiers and firmware counters. Supported controllers report usage, charges, connections, errors, stick travel and button activity. A dash means unavailable. Counters may be incomplete and cannot establish remaining battery capacity, button life or stick wear.
+
 ### Controller colors
 
 PadScope reads the factory finish code once per connection and remembers it for offline use. The artwork and sidebar thumbnail follow the selected controller. For a replacement shell, click the pencil and change **Shell color**. Select **Automatic** to follow the factory code again. The interface accent is independent of the shell.
@@ -28,11 +40,15 @@ If a finish is unavailable, the app keeps the previous reading or shows a neutra
 
 The stick position is normalized about 127.5 on each 8-bit axis. The distance from center can exceed 100% on a diagonal. Coverage is the fraction of 72 angular bins that reached at least 90% travel. It measures the sweep you performed and is not a pass/fail score.
 
+**Drift test** evaluates each released stick separately. The threshold is your profile preference, with a floor at the nearest representable 8-bit center (about 0.55%). An above-threshold peak calls for another test. Move the stick past halfway, release from another direction, then repeat the five-second measurement hands off. A first high peak alone never triggers a calibration or repair recommendation.
+
+The app suggests center calibration after two stable, similarly directed offsets above the limit. The mean vectors must have a cosine above 0.8, with peaks within two percentage points of each mean magnitude. At 12% mean offset the calibration guide cannot capture a release. This case and persistent offset after a new calibration warrant checking the mechanism if gameplay is affected. These are diagnostic heuristics. Confirm suspected faults independently before replacing hardware.
+
 ### Profiles and privacy
 
 **Save current** creates a named local snapshot. **Apply** loads it temporarily on the same controller. Automatic snapshots preserve the initial settings and any distinct settings seen before a change. The app compares all 12 parameters before writing. A missing, ambiguous or different device identity blocks writes.
 
-Profiles are in `~/Library/Application Support/PadScope/Controllers.json`. Back up this file before moving to another Mac. It contains controller names, colors, thresholds, snapshots, a hash of the device address, a four-character suffix for identification and optional finish codes. Only characters five and six of the serial number are used for finish detection. The full serial number is never stored. PadScope has no network client or analytics.
+Profiles are in `~/Library/Application Support/PadScope/Controllers.json`. Back up this file before moving to another Mac. It contains controller names, colors, thresholds, snapshots, a hash of the device address, a four-character suffix for identification and optional finish codes. Only characters five and six of the serial number are used for finish detection. Full serial numbers, hardware identifiers and addresses are masked by default in **Info** and kept only in session memory. PadScope has no network client or analytics.
 
 ## Build and test
 
@@ -48,7 +64,9 @@ The build produces a locally signed app and a ZIP for the build machine's archit
 
 - `Sources/HID.c` handles USB discovery and input buffering.
 - `Sources/Device.swift` implements feature reports, identity checks and write protection.
+- `Sources/Telemetry.swift` reads battery, firmware and optional usage reports.
+- `Sources/ButtonTest.swift` maps digital inputs and tracks press and release events.
 - `Sources/Model.swift` holds the measurement logic, four-step guide and local storage.
 - `Sources/Store.swift` serializes controller operations and verifies reconnects.
 
-Protocol references include the [DualShock Tools DualSense driver](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/controllers/ds5-controller.js) and its [center calibration sequence](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/modals/calib-center-modal.js). PadScope is independent of Sony Interactive Entertainment.
+Protocol references include the [Linux PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c), the [DualShock Tools DualSense driver](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/controllers/ds5-controller.js) and its [center calibration sequence](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/modals/calib-center-modal.js). PadScope is independent of Sony Interactive Entertainment.

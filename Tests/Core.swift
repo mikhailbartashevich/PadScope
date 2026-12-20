@@ -80,7 +80,7 @@ private final class Fake: Transport {
         } catch { return true }
     }
     static func main() throws {
-        var passed = 0
+        var passed = try diagnosticTests()
         func test(_ title: String, _ result: @autoclosure () throws -> Bool) throws {
             guard try result() else { throw Failure(title) }
             print("PASS", title)

@@ -104,12 +104,25 @@ struct MainView: View {
                             if store.section == .profiles, let p = store.profile {
                                 profiles(p)
                             } else if let s = store.session, let f = store.reading {
-                                if store.section == .check { diagnostics(s, f) } else { calibration(s, f) }
+                                switch store.section {
+                                case .check: diagnostics(s, f)
+                                case .buttons:
+                                    ButtonsView(
+                                        test: s.buttonTest, live: f, finish: store.profile?.finish ?? .white,
+                                        tint: tint, reset: store.resetButtons, review: store.reviewButtons)
+                                case .info:
+                                    InfoView(
+                                        session: s, live: f, tint: tint, finish: store.profile?.factoryFinish,
+                                        refresh: { store.refreshDetails() }
+                                    ).id(s.port.id)
+                                case .calibrate: calibration(s, f)
+                                case .profiles: EmptyView()
+                                }
                             } else {
                                 empty
                             }
                         }.padding(.horizontal, 2).padding(.bottom, 12)
-                    }.scrollIndicators(.hidden)
+                    }.id(store.section)
                 }.padding(.trailing, 10).padding(.top, 6)
             }.padding(.horizontal, 15).padding(.top, 8).padding(.bottom, 15)
         }
@@ -195,7 +208,8 @@ struct MainView: View {
             ScrollView {
                 VStack(spacing: 7) {
                     ForEach(store.profiles) { p in
-                        let online = store.find(p.id) != nil
+                        let connected = store.find(p.id)
+                        let online = connected != nil
                         let current = p.id == store.selected
                         let color = palette[p.color]
                         Button {
@@ -208,9 +222,13 @@ struct MainView: View {
                                     .shadow(color: .black.opacity(0.42), radius: 3, y: 2)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                    Text((online ? "USB" : L.offline) + "  ·  " + p.suffix).font(
-                                        .caption.monospacedDigit()
-                                    ).foregroundStyle(Color.white.opacity(0.76))
+                                    HStack(spacing: 5) {
+                                        Text(online ? p.suffix : L.offline + " · " + p.suffix)
+                                        if let connected, connected.active {
+                                            BatteryBadge(power: connected.live.power, compact: true)
+                                        }
+                                    }.font(.caption.monospacedDigit()).foregroundStyle(
+                                        Color.white.opacity(0.82))
                                 }
                                 Spacer(minLength: 0)
                                 Circle().fill(online ? mint : .secondary.opacity(0.35)).frame(
@@ -271,7 +289,7 @@ struct MainView: View {
                     Label(section.title, systemImage: section.symbol).font(
                         .system(size: 13, weight: .semibold)
                     )
-                    .padding(.horizontal, 19).frame(height: 35)
+                    .lineLimit(1).padding(.horizontal, 14).frame(height: 35)
                     .background(current ? .white.opacity(0.17) : .clear, in: Capsule()).contentShape(
                         Capsule())
                 }.buttonStyle(.plain).foregroundStyle(current ? Color.white : .white.opacity(0.65)).disabled(
@@ -304,10 +322,15 @@ struct MainView: View {
             if let s = store.session {
                 if s.temporary { Text(L.temporary).foregroundStyle(.orange) }
                 if s.active {
+                    Button {
+                        store.section = .info
+                    } label: {
+                        BatteryBadge(power: s.live.power)
+                    }.buttonStyle(.plain).fixedSize().disabled(store.frozen).help(L.info)
                     HStack(spacing: 6) {
                         Circle().fill(mint).frame(width: 7, height: 7)
                         Text(L.frequency(s.rate)).monospacedDigit()
-                    }.foregroundStyle(Color.white.opacity(0.76))
+                    }.foregroundStyle(Color.white.opacity(0.80)).fixedSize()
                 } else {
                     Text(L.waiting).foregroundStyle(Color.white.opacity(0.76))
                 }

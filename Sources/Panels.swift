@@ -1,58 +1,152 @@
 import SwiftUI
 
+extension CenterAdvice {
+    var title: String {
+        switch self {
+        case .normal: L.text("Within limit", "В норме")
+        case .retest: L.text("Retest", "Повторить")
+        case .calibrate: L.text("Recalibrate", "Калибровка")
+        case .inspect: L.text("Check hardware", "Осмотр")
+        case .unstable: L.text("Unstable", "Нестабильно")
+        }
+    }
+    var guidance: String {
+        switch self {
+        case .normal:
+            L.text(
+                "The peak stayed within your threshold. No center adjustment needed.",
+                "Пик в пределах порога профиля. Калибровка центра не нужна.")
+        case .retest:
+            L.text(
+                "Peak above the limit. Move past halfway, release from another direction and retest hands off.",
+                "Пик выше порога. Отклоните стик больше чем наполовину в другую сторону, отпустите и повторите тест без касаний."
+            )
+        case .calibrate:
+            L.text(
+                "Two returns show a steady offset in the same direction. Try center calibration, then retest before saving.",
+                "После двух отпусканий стик смещён в одну сторону. Откалибруйте центр и повторите тест перед сохранением."
+            )
+        case .inspect:
+            L.text(
+                "Offset persisted after calibration or is too large for the guide. If this also affects play, ask a technician to check the stick for wear before replacing it.",
+                "Смещение осталось после калибровки или слишком велико для неё. Если это мешает в игре, проверьте стик в сервисе. При подтверждённом износе стоит заменить модуль."
+            )
+        case .unstable:
+            L.text(
+                "Two inconsistent returns. Repeat without touching the stick. If it keeps jumping, have the mechanism checked.",
+                "При двух замерах отклонение нестабильно. Повторите без касаний. Если скачки останутся, проверьте механизм в сервисе."
+            )
+        }
+    }
+}
+
 extension MainView {
     func diagnostics(_ s: Session, _ f: Live) -> some View {
         let zone = store.profile?.deadZone ?? 5
+        let finished = store.drift?.complete == true
+        let left = finished ? s.leftHistory.advice(threshold: zone, calibrated: s.calibratedHere) : nil
+        let right = finished ? s.rightHistory.advice(threshold: zone, calibrated: s.calibratedHere) : nil
         return VStack(spacing: 14) {
             HStack(spacing: 14) {
-                trigger("L2", f.l, s.left.trigger)
+                trigger("L2", f.l, s.left)
                 ControllerArt(f: f, tint: tint, finish: store.profile?.finish ?? .white).frame(
                     maxWidth: .infinity
-                ).frame(height: 238)
+                ).frame(height: 218)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 9)
-                trigger("R2", f.r, s.right.trigger)
+                trigger("R2", f.r, s.right)
             }.padding(.horizontal, 16).panel(14)
             HStack(spacing: 14) {
-                meter(L.leftStick, f.a, s.left, tint, zone)
-                meter(L.rightStick, f.b, s.right, palette[1], zone)
+                meter(L.leftStick, f.a, s.left, tint, zone, left)
+                meter(L.rightStick, f.b, s.right, palette[1], zone, right)
             }
             HStack(spacing: 12) {
                 if let test = store.drift {
                     if test.complete {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L.peak(test.count)).font(.callout).foregroundStyle(Color.white.opacity(0.76))
-                            Text(L.peaks(pct(test.peakA), pct(test.peakB))).font(.headline).foregroundStyle(
-                                max(test.peakA, test.peakB) * 100 > zone ? Color.orange : mint)
+                            Text(L.peaks(pct(test.peakA), pct(test.peakB))).font(.headline)
                         }
                     } else {
                         VStack(alignment: .leading) {
                             Text(L.releaseFive).font(.headline)
                             ProgressView(value: test.progress).frame(maxWidth: 290)
+                            if max(f.a.radius, f.b.radius) > 0.4 {
+                                Text(
+                                    L.text(
+                                        "Over 40%. If released, check for a stuck stick.",
+                                        "Отклонение выше 40%. Если стики отпущены, проверьте, не заедают ли они."
+                                    )
+                                )
+                                .font(.callout).foregroundStyle(.orange)
+                            }
                         }
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(L.rangeTest).font(.headline)
-                        Text(L.rangeInstructions).foregroundStyle(Color.white.opacity(0.76)).font(.callout)
+                        Text(L.text("Center and travel", "Центр и ход")).font(.headline)
+                        Text(
+                            L.text(
+                                "Release both sticks and run the drift test for advice.",
+                                "Отпустите оба стика и запустите тест дрейфа для оценки.")
+                        )
+                        .foregroundStyle(Color.white.opacity(0.82)).font(.callout)
                     }
                 }
                 Spacer(minLength: 0)
                 Button {
                     store.resetSweep()
-                    store.drift = nil
                 } label: {
                     Image(systemName: "arrow.counterclockwise").frame(width: 22, height: 23)
                 }.buttonStyle(PillButtonStyle(color: nil)).help(L.resetTests)
                 Button {
-                    store.drift = store.drift?.complete == false ? nil : DriftTest()
+                    store.drift = store.drift?.complete == false ? s.lastTest : DriftTest()
                 } label: {
                     Label(store.drift?.complete == false ? L.stop : L.driftTest, systemImage: "timer")
                         .padding(.horizontal, 5)
                 }.prominentGlass(tint)
             }.padding(.horizontal, 4).panel(15)
+            if let left, let right {
+                VStack(alignment: .leading, spacing: 10) {
+                    if left == right {
+                        recommendation(L.text("Both sticks", "Оба стика"), left)
+                    } else {
+                        recommendation(L.leftStick, left)
+                        recommendation(L.rightStick, right)
+                    }
+                    if (left == .calibrate || right == .calibrate) && store.canEdit {
+                        Button(L.calibrateCenter) { store.section = .calibrate }.buttonStyle(
+                            PillButtonStyle(color: nil))
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).panel(15)
+            }
+            let rangeOK =
+                s.left.coverage == 100 && s.right.coverage == 100 && s.left.triggerReleased
+                && s.right.triggerReleased
+            Label(
+                rangeOK
+                    ? L.text(
+                        "Full stick travel and trigger release recorded.",
+                        "Полный ход стиков и возврат курков подтверждены.")
+                    : L.rangeInstructions + " "
+                        + L.text(
+                            "Gaps show unverified directions. Repeat slowly before judging the range.",
+                            "Разрывы на круге показывают непроверенные направления. Медленно повторите полный оборот."
+                        ),
+                systemImage: rangeOK ? "checkmark.circle.fill" : "info.circle"
+            )
+            .font(.callout).foregroundStyle(rangeOK ? mint : .white.opacity(0.82))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
         }
     }
-    func trigger(_ name: String, _ value: Double, _ maximum: Double) -> some View {
+    private func recommendation(_ name: String, _ advice: CenterAdvice) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: advice == .normal ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(advice == .normal ? mint : .orange)
+            Text(name).font(.headline).fixedSize()
+            Text(advice.guidance).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    func trigger(_ name: String, _ value: Double, _ sweep: Sweep) -> some View {
         VStack(spacing: 9) {
             Text(name).font(.headline).foregroundStyle(Color.white.opacity(0.76))
             ZStack(alignment: .bottom) {
@@ -62,12 +156,19 @@ extension MainView {
             Text("\(Int((100*value).rounded()))%").font(
                 .system(size: 20, weight: .semibold, design: .rounded)
             ).monospacedDigit()
-            Text(L.maximum(Int((100 * maximum).rounded()))).font(.caption).foregroundStyle(
-                Color.white.opacity(0.76)
+            Text(
+                sweep.triggerReleased
+                    ? L.text("Full travel ✓", "Полный ход ✓")
+                    : L.maximum(Int((100 * sweep.trigger).rounded()))
+            ).font(.caption).foregroundStyle(
+                sweep.triggerReleased ? mint : Color.white.opacity(0.76)
             ).monospacedDigit()
         }.frame(width: 96)
     }
-    func meter(_ name: String, _ stick: Stick, _ sweep: Sweep, _ color: Color, _ zone: Double) -> some View {
+    func meter(
+        _ name: String, _ stick: Stick, _ sweep: Sweep, _ color: Color, _ zone: Double,
+        _ advice: CenterAdvice?
+    ) -> some View {
         HStack(spacing: 13) {
             Scope(stick: stick, sweep: sweep, tint: color, zone: zone).frame(minWidth: 125, maxWidth: 176)
                 .frame(height: 158)
@@ -80,7 +181,25 @@ extension MainView {
                 ).lineLimit(1).minimumScaleFactor(0.8)
                 Divider().padding(.vertical, 2)
                 Text(L.coverage(sweep.coverage)).font(.callout.weight(.medium)).monospacedDigit()
-                Text(L.threshold(Int(zone))).font(.caption).foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(sweep.coverage == 100 ? mint : Color.white)
+                Text(zone == 0 ? L.text("8-bit minimum", "Минимум 8 бит") : L.threshold(Int(zone))).font(
+                    .caption
+                ).foregroundStyle(Color.white.opacity(0.82))
+                if let advice {
+                    Label(
+                        advice.title,
+                        systemImage: advice == .normal
+                            ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
+                    )
+                    .font(.callout.bold()).foregroundStyle(advice == .normal ? mint : .orange)
+                } else {
+                    Text(
+                        stick.radius <= max(zone / 100, Stick.minimumRadius)
+                            ? L.text("Inside threshold", "В пределах порога")
+                            : L.text("Outside threshold", "За порогом")
+                    )
+                    .font(.callout.weight(.medium)).foregroundStyle(.white.opacity(0.84))
+                }
             }.frame(minWidth: 125, maxWidth: .infinity, alignment: .leading)
         }.panel(14)
     }
@@ -296,6 +415,12 @@ struct HelpView: View {
             Text(L.helpConnect)
             Text(L.check).font(.headline)
             Text(L.helpCheck)
+            Text(L.buttons + " · " + L.info).font(.headline)
+            Text(
+                L.buttonInstructions + " "
+                    + L.text(
+                        "Click the battery to view device details. The percentage is approximate.",
+                        "Нажмите на батарею для просмотра сведений. Уровень заряда приблизительный."))
             Text(L.calibrate).font(.headline)
             Text(L.helpCalibrate)
             Text(L.profiles).font(.headline)

@@ -71,14 +71,43 @@ int scanUSB(uint64_t *ids, int max) {
     devices(0, ids, max, &n);
     return n;
 }
+static int16_t axis(const uint8_t *b) { return (int16_t)(b[0] | (b[1] << 8)); }
+static uint32_t contact(const uint8_t *b) {
+    return b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+// Standard DualSense USB report, including the report ID at offset zero.
+int decodeUSBFrame(const uint8_t *b, int size, Frame *f) {
+    if (!b || !f || size != 64 || b[0] != 1)
+        return 0;
+    *f = (Frame){.x = b[1],
+                 .y = b[2],
+                 .u = b[3],
+                 .v = b[4],
+                 .l = b[5],
+                 .r = b[6],
+                 .face = b[8],
+                 .buttons = b[9],
+                 .system = b[10] & 7,
+                 .gx = axis(b + 16),
+                 .gy = axis(b + 18),
+                 .gz = axis(b + 20),
+                 .ax = axis(b + 22),
+                 .ay = axis(b + 24),
+                 .az = axis(b + 26),
+                 .touch1 = contact(b + 33),
+                 .touch2 = contact(b + 37),
+                 .power = b[53],
+                 .audio = b[54] & 7};
+    return 1;
+}
 // All input callbacks and ring-buffer access run on the main run loop.
 static void input(void *ctx, IOReturn err, void *sender, IOHIDReportType type, uint32_t rid, uint8_t *b,
                   CFIndex n) {
-    if (err || rid != 1 || n != 64 || b[0] != 1)
+    Frame f;
+    if (err || rid != 1 || n != 64 || !decodeUSBFrame(b, 64, &f))
         return;
     PadHandle *p = ctx;
-    Frame f = {
-        clock_gettime_nsec_np(CLOCK_UPTIME_RAW), b[1], b[2], b[3], b[4], b[5], b[6], b[8], b[9], b[10]};
+    f.time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     p->frames[p->next++ % CAP] = f;
     if (p->next - p->first > CAP)
         p->first = p->next - CAP;
