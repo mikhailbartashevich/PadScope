@@ -150,6 +150,7 @@ enum SectionID: String, CaseIterable {
             queue.async { [self] in
                 let d = Device(io: p)
                 let result = Result { try d.identity() }
+                let finish = d.factoryFinish()
                 let params = result.flatMap { info in Result { try d.inspect(info) } }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.sessions[id] === s else { return }
@@ -161,7 +162,7 @@ enum SectionID: String, CaseIterable {
                         case .success(let c): s.calibration = c
                         case .failure(let e): s.warning = e.localizedDescription
                         }
-                        self.register(s, info)
+                        self.register(s, info, finish)
                     }
                     self.objectWillChange.send()
                 }
@@ -177,16 +178,17 @@ enum SectionID: String, CaseIterable {
             error = L.timeout
         }
     }
-    private func register(_ s: Session, _ info: Identity) {
+    private func register(_ s: Session, _ info: Identity, _ finish: Finish?) {
         if !profiles.contains(where: { $0.id == info.key }) {
             let i = profiles.count
             let p = Profile(id: info.key, suffix: info.suffix, name: "DualSense \(i+1)", color: i % 6)
             profiles.append(p)
         }
-        if let i = profiles.firstIndex(where: { $0.id == info.key }), profiles[i].snapshots.isEmpty,
-            let c = s.calibration
-        {
-            profiles[i].save("", c, origin: .initial)
+        if let i = profiles.firstIndex(where: { $0.id == info.key }) {
+            if let finish { profiles[i].factoryFinish = finish }
+            if profiles[i].snapshots.isEmpty, let c = s.calibration {
+                profiles[i].save("", c, origin: .initial)
+            }
         }
         if writable {
             do { try library.write(profiles) } catch { self.error = error.localizedDescription }

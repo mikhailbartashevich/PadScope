@@ -6,7 +6,9 @@ extension MainView {
         return VStack(spacing: 14) {
             HStack(spacing: 14) {
                 trigger("L2", f.l, s.left.trigger)
-                ControllerArt(f: f, tint: tint).frame(maxWidth: .infinity).frame(height: 224)
+                ControllerArt(f: f, tint: tint, finish: store.profile?.finish ?? .white).frame(
+                    maxWidth: .infinity
+                ).frame(height: 238)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 9)
                 trigger("R2", f.r, s.right.trigger)
             }.padding(.horizontal, 16).panel(14)
@@ -222,10 +224,33 @@ struct Editor: View {
     @Environment(\.dismiss) var dismiss
     @ViewState private var name = ""
     @ViewState private var color = 0
+    @ViewState private var override: Finish?
+    private var display: Finish? { override ?? p.factoryFinish }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(L.controller(p.suffix)).font(.title2.bold())
             TextField(L.name, text: $name).textFieldStyle(.roundedBorder)
+            ControllerArt(f: Live(), tint: palette[color], finish: display ?? .white)
+                .frame(height: 146).frame(maxWidth: .infinity)
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 5)
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(L.finish, selection: $override) {
+                    Text(L.automatic + " · " + (p.factoryFinish?.name ?? L.unknownFinish)).tag(nil as Finish?)
+                    Divider()
+                    ForEach(Finish.allCases.filter { !$0.isEdition }) { finish in
+                        Text(finish.name).tag(Optional(finish))
+                    }
+                    Section(L.editions) {
+                        ForEach(Finish.allCases.filter { $0.isEdition }) { finish in
+                            Text(finish.name).tag(Optional(finish))
+                        }
+                    }
+                }
+                if display?.isEdition == true {
+                    Text(L.editionNote).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Text(L.accent).font(.headline)
             HStack(spacing: 17) {
                 ForEach(0..<palette.count, id: \.self) { i in
                     Button {
@@ -248,6 +273,7 @@ struct Editor: View {
                     if store.update({
                         $0.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(28))
                         $0.color = color
+                        $0.customFinish = override
                     }) {
                         dismiss()
                     }
@@ -257,6 +283,7 @@ struct Editor: View {
         }.frame(width: 350).padding(26).onAppear {
             name = p.name
             color = p.color
+            override = p.customFinish
         }
     }
 }

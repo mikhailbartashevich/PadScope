@@ -18,6 +18,12 @@ Use macOS 26 or newer and a USB data cable. The packaged build targets Apple sil
 
 **Keep the cable connected throughout calibration and saving.** Close other calibration utilities first. This is an unofficial hardware procedure. An interrupted or incorrect write can affect controller operation. Calibration cannot repair worn or sticking hardware. This app adjusts centers only and does not recalibrate the outer limits.
 
+### Controller colors
+
+PadScope reads the factory finish code once per connection and remembers it for offline use. The artwork and sidebar thumbnail follow the selected controller. For a replacement shell, click the pencil and change **Shell color**. Select **Automatic** to follow the factory code again. The interface accent is independent of the shell.
+
+If a finish is unavailable, the app keeps the previous reading or shows a neutral white illustration marked as unknown. Colors and textures are approximate. Special editions use a palette without their original graphics. [Preview 18 finishes](Docs/Finishes.png). The [artwork notes](Docs/Artwork.md) describe the source image.
+
 ### Understanding the readings
 
 The stick position is normalized about 127.5 on each 8-bit axis. The distance from center can exceed 100% on a diagonal. Coverage is the fraction of 72 angular bins that reached at least 90% travel. It measures the sweep you performed and is not a pass/fail score.
@@ -26,7 +32,7 @@ The stick position is normalized about 127.5 on each 8-bit axis. The distance fr
 
 **Save current** creates a named local snapshot. **Apply** loads it temporarily on the same controller. Automatic snapshots preserve the initial settings and any distinct settings seen before a change. The app compares all 12 parameters before writing. A missing, ambiguous or different device identity blocks writes.
 
-Profiles are in `~/Library/Application Support/PadScope/Controllers.json`. Back up this file before moving to another Mac. It contains controller names, colors, thresholds, snapshots, a hash of the device address and a four-character suffix for identification. PadScope has no network client or analytics.
+Profiles are in `~/Library/Application Support/PadScope/Controllers.json`. Back up this file before moving to another Mac. It contains controller names, colors, thresholds, snapshots, a hash of the device address, a four-character suffix for identification and optional finish codes. Only characters five and six of the serial number are used for finish detection. The full serial number is never stored. PadScope has no network client or analytics.
 
 ## Build and test
 
@@ -38,7 +44,7 @@ Install recent Apple Command Line Tools with Swift 6 and the macOS 26 or newer S
 open dist/PadScope.app
 ```
 
-The build produces a locally signed app and a ZIP for the build machine's architecture. The core suite uses a fake USB transport. For an optional read-only hardware check with one connected controller, run `Tools/preview.sh && .build/preview`. This opens a test window, renders both languages under both appearances and runs a drift test. The private test files in `.build/` include controller details. Keep them out of source control.
+The build produces a locally signed app and a ZIP for the build machine's architecture. The core suite uses a fake USB transport. Run `Tools/finishes.sh` to render a sample gallery and a button test in `.build/` without a controller. For an optional read-only hardware check with one connected controller, run `Tools/preview.sh && .build/preview`. This opens a test window, renders both languages under both appearances and runs a drift test. The private test files in `.build/` include controller details. Keep them out of source control.
 
 - `Sources/HID.c` handles USB discovery and input buffering.
 - `Sources/Device.swift` implements feature reports, identity checks and write protection.

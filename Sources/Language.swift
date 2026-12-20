@@ -18,6 +18,18 @@ enum L {
     static func text(_ en: String, _ ru: String) -> String {
         Language.current == .english ? en : ru
     }
+    static var finish: String { text("Shell color", "Цвет корпуса") }
+    static var accent: String { text("Interface accent", "Цвет интерфейса") }
+    static var automatic: String { text("Automatic", "Автоматически") }
+    static var unknownFinish: String { text("Unknown finish", "Цвет неизвестен") }
+    static var manualFinish: String { text("Manual override", "Выбран вручную") }
+    static var detectedFinish: String { text("Factory finish", "Заводская расцветка") }
+    static var editions: String { text("Special editions", "Особые издания") }
+    static var editionNote: String {
+        text(
+            "Approximate palette. Edition graphics are omitted.",
+            "Цвета приблизительные, без рисунка особого издания.")
+    }
     static var controllerDescription: String {
         text("Controller. Pressed buttons are highlighted.", "Геймпад. Нажатые кнопки подсвечены.")
     }

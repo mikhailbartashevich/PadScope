@@ -202,8 +202,10 @@ struct MainView: View {
                             store.select(p.id)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "gamecontroller.fill").font(.system(size: 22))
-                                    .foregroundStyle(color).frame(width: 30)
+                                ControllerArt(f: Live(), tint: color, finish: p.finish ?? .white)
+                                    .frame(width: 41, height: 30)
+                                    .opacity(online ? 1 : 0.70)
+                                    .shadow(color: .black.opacity(0.42), radius: 3, y: 2)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                                     Text((online ? "USB" : L.offline) + "  ·  " + p.suffix).font(
@@ -288,6 +290,16 @@ struct MainView: View {
                     Image(systemName: "pencil").frame(width: 23, height: 23)
                 }.buttonStyle(PillButtonStyle(color: nil)).disabled(store.frozen).help(L.editController)
             }
+            if let p = store.profile {
+                Text(p.finish?.name ?? L.unknownFinish)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.white.opacity(0.085), in: Capsule())
+                    .help(
+                        (p.customFinish == nil ? L.detectedFinish : L.manualFinish) + " · "
+                            + (p.finish?.name ?? L.unknownFinish))
+            }
             Spacer()
             if let s = store.session {
                 if s.temporary { Text(L.temporary).foregroundStyle(.orange) }
@@ -304,7 +316,8 @@ struct MainView: View {
     }
     var empty: some View {
         VStack(spacing: 18) {
-            ControllerArt(f: Live(), tint: tint).frame(height: 180).opacity(0.65)
+            ControllerArt(f: Live(), tint: tint, finish: store.profile?.finish ?? .white).frame(height: 180)
+                .opacity(0.65)
             Text(store.profile == nil ? L.needCable : L.disconnected).font(.title2.bold())
             Text(L.empty).foregroundStyle(Color.white.opacity(0.76)).multilineTextAlignment(.center).frame(
                 maxWidth: 390)

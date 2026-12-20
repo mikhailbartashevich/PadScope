@@ -27,6 +27,9 @@ struct Profile: Identifiable, Codable, Equatable {
     var suffix: String
     var name: String
     var color: Int
+    var factoryFinish: Finish?
+    var customFinish: Finish?
+    var finish: Finish? { customFinish ?? factoryFinish }
     var deadZone = 5.0
     var snapshots: [Snapshot] = []
     mutating func save(_ title: String, _ c: Calibration, origin: Snapshot.Origin? = nil) {

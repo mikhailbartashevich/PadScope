@@ -15,6 +15,7 @@ private final class Fake: Transport {
     var sent: [[UInt8]] = []
     var rejectSample = false
     var identity: UInt8 = 10
+    var finishCode = "00"
     func send(_ bytes: [UInt8]) throws {
         last = bytes
         sent.append(bytes)
@@ -44,7 +45,12 @@ private final class Fake: Transport {
                 b[3] = last[1] == 2 ? 2 : 1
             }
         case 0x81:
-            if last == [128, 3, 3] {
+            if last == [128, 1, 19] {
+                b[1] = 1
+                b[2] = 19
+                b[3] = 2
+                b.replaceSubrange(4...9, with: ("A123" + finishCode).utf8)
+            } else if last == [128, 3, 3] {
                 b[1] = 3
                 b[2] = 3
                 b[3] = 2
@@ -87,6 +93,19 @@ private final class Fake: Transport {
         let device = Device(io: fake, pause: { _ in })
         let info = try device.identity()
         try test("read parameters", try device.inspect(info) == baseline)
+        for finish in Finish.allCases {
+            fake.finishCode = finish.rawValue
+            try test("factory finish " + finish.rawValue, device.factoryFinish() == finish)
+        }
+        fake.finishCode = "XX"
+        try test(
+            "unknown finish does not break diagnostics",
+            try device.factoryFinish() == nil && device.inspect(info) == baseline)
+        try test("reject missing serial", Finish.decode(report: [0x81, 1, 19, 2]) == nil)
+        try test(
+            "reject unrelated response",
+            Finish.decode(report: [0x81, 12, 2, 2] + Array("A12300".utf8)) == nil)
+        try test("reject invalid serial", Finish.decode(report: [0x81, 1, 19, 2, 0, 0, 0, 0, 48, 48]) == nil)
         try test("reject malformed payload", !Calibration(values: [1, 2]).valid)
         try test("check identity", rejects { try device.preflight("unknown", baseline) })
         try test("reject stale data", rejects { try device.persist(key: info.key, expected: tuned) })
@@ -117,12 +136,21 @@ private final class Fake: Transport {
             fake.identity = UInt8(i + 1)
             let id = try device.identity()
             var p = Profile(id: id.key, suffix: id.suffix, name: "Controller \(i)", color: i)
+            if i > 0 { p.factoryFinish = Finish.allCases[i] }
+            if i == 2 { p.customFinish = .teal }
             p.save("My setup", i % 2 == 0 ? tuned : baseline)
             profiles.append(p)
         }
         try db.write(profiles)
         let loaded = try db.read()
         try test("four profiles round trip", loaded == profiles)
+        try test("legacy profiles without shell fields", loaded[0].finish == nil)
+        try test(
+            "independent finishes and accents",
+            loaded[1].finish == .midnight && loaded[2].finish == .teal && loaded[2].color == 2)
+        var customized = loaded[2]
+        customized.customFinish = nil
+        try test("remove manual override", customized.finish == .cosmic)
         try test("matching snapshot", loaded[0].permits(loaded[0].snapshots[0]))
         try test("cross-controller restore blocked", !loaded[1].permits(loaded[0].snapshots[0]))
         try db.write(profiles + [profiles[0]])

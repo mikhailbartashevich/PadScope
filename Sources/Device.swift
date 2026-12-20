@@ -86,6 +86,11 @@ struct Device {
         return Identity(
             key: key, suffix: address.suffix(2).map { String(format: "%02X", $0) }.joined(), firmware: date)
     }
+    /// Optional identification only. Keep it out of the calibration preflight.
+    func factoryFinish() -> Finish? {
+        guard let report = try? query(1, 19) else { return nil }
+        return Finish.decode(report: report)
+    }
     func locked() throws {
         guard try query(3, 3)[4] == 1 else { throw Failure(L.unlocked) }
     }
