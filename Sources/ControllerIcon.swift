@@ -5,6 +5,7 @@ extension View {
     @MainActor func controllerDockIcon(rgb: Int?) -> some View {
         onChange(of: rgb, initial: true) { _, value in
             NSApp.applicationIconImage = ControllerIcon.dockImage(rgb: value)
+            NSApp.dockTile.display()
         }
     }
 }
@@ -69,16 +70,16 @@ struct ShellLight {
         return renderer.cgImage
     }
 
-    /// Returning nil restores the bundled icon, including after the last USB disconnect.
+    // Explicitly display the steel controller at launch and on disconnect. Letting AppKit
+    // choose a default can show the previous release's icon in a pinned Dock tile.
     static func dockImage(rgb: Int?) -> NSImage? {
-        guard let rgb else { return nil }
-        let key = NSNumber(value: rgb)
+        let key = NSNumber(value: rgb ?? -1)
         if let cached = cache.object(forKey: key) { return cached }
         guard let url = Bundle.main.url(forResource: "SpaceMarine", withExtension: "png"),
-            let source = try? load(from: url),
-            let painted = armour(source, rgb: rgb),
-            let output = render(painted, rgb: rgb, pixels: 512)
+            let source = try? load(from: url)
         else { return nil }
+        let painted = rgb.flatMap { armour(source, rgb: $0) } ?? source
+        guard let output = render(painted, rgb: rgb, pixels: 512) else { return nil }
         let result = NSImage(cgImage: output, size: NSSize(width: 256, height: 256))
         cache.setObject(result, forKey: key)
         return result

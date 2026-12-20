@@ -123,20 +123,30 @@ import SwiftUI
             try panel("verifying")
             request.verify(key: "demo", portID: 2, values: c)
             try panel("saved")
+            let source = try ControllerIcon.load(from: URL(fileURLWithPath: "Resources/SpaceMarine.png"))
+            guard let steel = ControllerIcon.render(source, pixels: 512) else {
+                throw Failure("Could not render the offline icon")
+            }
+            let defaultImage = NSImage(cgImage: steel, size: NSSize(width: 256, height: 256))
+            func checkIcon(_ expected: NSImage) throws {
+                let actual = try iconPixels(app.applicationIconImage)
+                let target = try iconPixels(expected)
+                let difference = zip(actual, target).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+                guard difference < target.count * 2 else { throw Failure("Incorrect Dock icon color") }
+            }
+            try checkIcon(defaultImage)
             for profile in store.profiles {
                 let finish = store.profiles.dockFinish(selected: profile.id) { _ in true }
                 guard let rgb = finish?.shellRGB, let expected = ControllerIcon.dockImage(rgb: rgb)
                 else { throw Failure("No controller icon") }
                 host.rootView = AnyView(Color.clear.controllerDockIcon(rgb: rgb))
                 RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-                let actual = try iconPixels(app.applicationIconImage)
-                let target = try iconPixels(expected)
-                let difference = zip(actual, target).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
-                guard difference < target.count * 2 else { throw Failure("Incorrect Dock icon color") }
+                try checkIcon(expected)
             }
             host.rootView = AnyView(Color.clear.controllerDockIcon(rgb: nil))
             RunLoop.main.run(until: Date().addingTimeInterval(0.25))
-            print("Dock icon followed all four preview finishes")
+            try checkIcon(defaultImage)
+            print("Dock icon matched on startup, for all four finishes and after disconnect")
             win.orderOut(nil)
             return
         }

@@ -66,7 +66,8 @@ import SwiftUI
                 precondition(difference(x, y) < 0.02)
             }
         }
-        precondition(ControllerIcon.dockImage(rgb: nil) == nil)
+        guard let steel = ControllerIcon.dockImage(rgb: nil) else { throw Failure("Missing steel icon") }
+        precondition(steel === ControllerIcon.dockImage(rgb: nil))
         let icons = images
         let grid = Grid(horizontalSpacing: 0, verticalSpacing: 16) {
             ForEach(0..<2) { row in

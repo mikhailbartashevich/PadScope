@@ -227,10 +227,13 @@ struct MainView: View {
     }
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Image(systemName: "scope").font(.system(size: 25, weight: .semibold)).foregroundStyle(tint)
+            HStack(spacing: 6) {
+                if let icon = ControllerIcon.dockImage(rgb: store.dockFinish?.shellRGB) {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .frame(width: 42, height: 42).accessibilityHidden(true)
+                }
                 Text("PadScope").font(.system(size: 22, weight: .bold, design: .rounded))
-            }.padding(.leading, 9).padding(.top, 10)
+            }.padding(.leading, 5).padding(.top, 5)
             Text(L.controllers).smallTitle().padding(.leading, 10).padding(.top, 13)
             ScrollView {
                 VStack(spacing: 7) {

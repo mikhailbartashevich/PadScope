@@ -70,7 +70,7 @@ CRITICAL: keep the exact powerful marine silhouette, helmet geometry, face and h
 
 ## Application icon
 
-The icon uses the complete [Iron Warriors controller](../Resources/SpaceMarine.png) from the offline screen. [ControllerIcon.swift](../Sources/ControllerIcon.swift) fits it to the macOS tile and [Tools/Icon.swift](../Tools/Icon.swift) renders the ten bundled representations. Finder uses this static steel design.
+The icon uses the complete [Iron Warriors controller](../Resources/SpaceMarine.png) from the offline screen. [ControllerIcon.swift](../Sources/ControllerIcon.swift) fits it to the macOS tile and [Tools/Icon.swift](../Tools/Icon.swift) renders ten sizes and scales into `PadScopeIron.icns`. Finder uses this static steel design. The Dock and sidebar show the same design at launch and after the last controller disconnects.
 
 While running, PadScope sets the [Dock image](https://developer.apple.com/documentation/appkit/nsapplication/applicationiconimage) using the same shell palette as the controller view. A material mask colors the helmet, chest and casing while preserving the original stripes, sky, cape and insignia. The accent you choose for buttons is independent. Run `Tools/finishes.sh` to validate the mask and render the following gallery to `.build/dock-icons.png`.
 
